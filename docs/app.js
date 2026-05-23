@@ -16,7 +16,7 @@ const DEFAULTS = {
 const INPUT_DEFINITIONS = [
   { label: 'Race duration (h)', key: 'race_hours', type: 'number' },
   { label: 'Lap time (s)', key: 'lap_time_s', type: 'number' },
-  { label: 'Full-push VE/lap', key: 've_full_push', type: 'number' },
+  { label: 'Full-push VE/lap (%)', key: 've_full_push', type: 'number' },
   { label: 'Tyre sets available', key: 'N_tires', type: 'number' },
   { label: 'Max stints per tyre set', key: 'MAX_STINTS_PER_SET', type: 'number' },
   { label: 'Drive-through penalty (s)', key: 'DT_TIME', type: 'number' },
@@ -25,7 +25,7 @@ const INPUT_DEFINITIONS = [
   // { label: 'Wet VE/lap', key: 'wet_ve', type: 'number' },
   { label: 'Fuel → VE conversion', key: 'fuel_to_ve', type: 'number' },
   { label: 'GA evaluation budget', key: 'n_simulations', type: 'number' },
-  { label: 'Random seed', key: 'random_seed', type: 'number' },
+  // { label: 'Random seed', key: 'random_seed', type: 'number' },
 ];
 
 const VE_COLORS = {
@@ -107,6 +107,9 @@ function extractLapsFromXML(xmlDoc) {
       const drivers = session.getElementsByTagName('Driver');
       for (const driverElem of drivers) {
         const driverName = driverElem.querySelector('Name')?.textContent || 'Unknown';
+        const carType = driverElem.querySelector('CarType')?.textContent || 'Unknown';
+        const teamName = driverElem.querySelector('TeamName')?.textContent || '';
+        const carNumber = driverElem.querySelector('CarNumber')?.textContent || '';
         const lapElems = driverElem.getElementsByTagName('Lap');
         for (const lapElem of lapElems) {
           const lapTimeStr = lapElem.textContent?.trim();
@@ -121,6 +124,9 @@ function extractLapsFromXML(xmlDoc) {
           
           laps.push({
             driver: driverName,
+            car_type: carType,
+            team_name: teamName,
+            car_number: carNumber,
             lap_time: lapTime,
             ve_used: veUsed,
             track_venue: trackVenue,
@@ -238,8 +244,10 @@ const elements = {
   trackDropdown: document.getElementById('trackDropdown'),
   driverSelect: document.getElementById('driverSelect'),
   selectedDriversList: document.getElementById('selectedDriversList'),
+  driverCarInfo: document.getElementById('driverCarInfo'),
   buildInterpolatorBtn: document.getElementById('buildInterpolatorBtn'),
-  clearDataBtn: document.getElementById('clearDataBtn'),
+  clearInterpolatorBtn: document.getElementById('clearInterpolatorBtn'),
+  clearAllDataBtn: document.getElementById('clearAllDataBtn'),
   modeIndicator: document.getElementById('modeIndicator'),
   raceTrackDropdown: document.getElementById('raceTrackDropdown'),
 };
@@ -258,6 +266,7 @@ const state = {
   interpolatorMode: 'hardcoded',
   currentInterpolator: null,
   teamInfo: null,
+  ganttSegments: [], // For hover detection on Gantt chart
 };
 
 // Create default hardcoded interpolator
@@ -279,7 +288,9 @@ function initInputs() {
     if (type === 'checkbox') {
       input.checked = DEFAULTS[key];
     } else {
-      input.value = DEFAULTS[key];
+      // Convert VE from decimal to percent for display
+      const value = key === 've_full_push' ? DEFAULTS[key] * 100 : DEFAULTS[key];
+      input.value = value;
       input.inputMode = 'decimal';
     }
     input.addEventListener('input', debounce(calculate, 280));
@@ -296,7 +307,10 @@ function getInputValue(key) {
     return input.checked;
   }
   const value = input.value.trim();
-  return value === '' ? null : Number(value);
+  if (value === '') return null;
+  const numValue = Number(value);
+  // Convert VE from percent to decimal
+  return key === 've_full_push' ? numValue / 100 : numValue;
 }
 
 function getInputs() {
@@ -329,6 +343,12 @@ function calculate() {
   renderGridTable(inputs);
   clearSolver();
   renderComparison();
+}
+
+// Calculate fallback lap time when no interpolator is available
+// Uses 0.5% degradation per extra lap saved
+function calculateFallbackLapTime(baseLapTime, lapsSaved) {
+  return baseLapTime * (1 + 0.005 * lapsSaved);
 }
 
 function calculateDerived(d) {
@@ -365,15 +385,20 @@ function renderSummary(d) {
 function renderVeTable(d) {
   elements.veTableBody.innerHTML = '';
   const rows = [
-    { label: 'Full Push', ve: d.ve_full_push * 100, laps: d.laps_fp, ve_val: d.ve_full_push, fuel: d.fuel_fp },
-    { label: '+1 lap save', ve: d.ve_fp1 * 100, laps: d.laps_fp1, ve_val: d.ve_fp1, fuel: d.fuel_fp1 },
-    { label: '+2 laps save', ve: d.ve_fp2 * 100, laps: d.laps_fp2, ve_val: d.ve_fp2, fuel: d.fuel_fp2 },
-    { label: '+3 laps save', ve: d.ve_fp3 * 100, laps: d.laps_fp3, ve_val: d.ve_fp3, fuel: d.fuel_fp3 },
-    { label: '+4 laps save', ve: d.ve_fp4 * 100, laps: d.laps_fp4, ve_val: d.ve_fp4, fuel: d.fuel_fp4 },
+    { label: 'Full Push', ve: d.ve_full_push * 100, laps: d.laps_fp, ve_val: d.ve_full_push, fuel: d.fuel_fp, lapsSaved: 0 },
+    { label: '+1 lap save', ve: d.ve_fp1 * 100, laps: d.laps_fp1, ve_val: d.ve_fp1, fuel: d.fuel_fp1, lapsSaved: 1 },
+    { label: '+2 laps save', ve: d.ve_fp2 * 100, laps: d.laps_fp2, ve_val: d.ve_fp2, fuel: d.fuel_fp2, lapsSaved: 2 },
+    { label: '+3 laps save', ve: d.ve_fp3 * 100, laps: d.laps_fp3, ve_val: d.ve_fp3, fuel: d.fuel_fp3, lapsSaved: 3 },
+    { label: '+4 laps save', ve: d.ve_fp4 * 100, laps: d.laps_fp4, ve_val: d.ve_fp4, fuel: d.fuel_fp4, lapsSaved: 4 },
     // { label: 'Wet', ve: d.wet_ve * 100, laps: d.laps_wet, ve_val: d.wet_ve, fuel: null },
   ];
   rows.forEach(row => {
-    const lt = state.currentInterpolator ? state.currentInterpolator.interpolate(row.ve_val) : d.lap_time_s;
+    let lt;
+    if (state.currentInterpolator) {
+      lt = state.currentInterpolator.interpolate(row.ve_val);
+    } else {
+      lt = calculateFallbackLapTime(d.lap_time_s, row.lapsSaved);
+    }
     const tr = document.createElement('tr');
     tr.innerHTML = `<td>${row.label}</td><td>${row.ve.toFixed(2)}%</td><td>${row.laps}</td><td>${lt.toFixed(2)}s</td><td>${row.fuel === null ? '—' : row.fuel.toFixed(2)}</td>`;
     elements.veTableBody.appendChild(tr);
@@ -427,6 +452,151 @@ function switchTab(panelId) {
   document.querySelectorAll('.tab-panel').forEach(panel => {
     panel.classList.toggle('active', panel.id === panelId);
   });
+  // Bug fix 2: flush deferred Gantt draw when comparison tab becomes visible
+  if (panelId === 'comparisonPanel' && state.ganttDirty) {
+    drawGanttChart();
+  }
+}
+
+// ============================================================================
+// Outlier Detection
+// ============================================================================
+function detectOutliers(laps, zThreshold = 2.5) {
+  if (laps.length < 4) return { clean: laps, outliers: [] };
+  const times = laps.map(l => l.lap_time);
+  const mean = times.reduce((a, b) => a + b, 0) / times.length;
+  const std = Math.sqrt(times.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / times.length);
+  if (std === 0) return { clean: laps, outliers: [] };
+  const outliers = [];
+  const clean = [];
+  laps.forEach(lap => {
+    const z = Math.abs(lap.lap_time - mean) / std;
+    if (z > zThreshold) {
+      outliers.push({ ...lap, z_score: z, mean, std });
+    } else {
+      clean.push(lap);
+    }
+  });
+  return { clean, outliers, mean, std };
+}
+
+function showOutlierModal(allLaps, outliers, onConfirm) {
+  // Remove any existing modal
+  document.getElementById('outlierModal')?.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'outlierModal';
+  overlay.style.cssText = `
+    position: fixed; inset: 0; z-index: 9999;
+    background: rgba(0,0,0,0.72); backdrop-filter: blur(4px);
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+  `;
+
+  const modal = document.createElement('div');
+  modal.style.cssText = `
+    background: #1a1b2e; border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 16px; padding: 28px; max-width: 680px; width: 100%;
+    max-height: 80vh; display: flex; flex-direction: column; gap: 16px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+  `;
+
+  const header = document.createElement('div');
+  header.innerHTML = `
+    <h2 style="margin: 0 0 6px; font-size: 1.15rem; color: #f0f0f0;">⚠️ Outlier Laps Detected</h2>
+    <p style="margin: 0; color: rgba(255,255,255,0.55); font-size: 0.9rem;">
+      ${outliers.length} lap${outliers.length > 1 ? 's' : ''} out of ${allLaps.length} total are statistical outliers
+      (z-score &gt; 2.5σ from the mean of ${outliers[0].mean.toFixed(2)}s).
+      These may be in/out laps, safety car laps, or errors.
+      Choose which to discard before building the interpolator.
+    </p>
+  `;
+  modal.appendChild(header);
+
+  const tableWrap = document.createElement('div');
+  tableWrap.style.cssText = 'overflow-y: auto; flex: 1; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1);';
+
+  const table = document.createElement('table');
+  table.style.cssText = 'width: 100%; border-collapse: collapse; font-size: 0.88rem;';
+  table.innerHTML = `
+    <thead>
+      <tr style="background: rgba(255,255,255,0.07); position: sticky; top: 0;">
+        <th style="padding: 10px 12px; text-align: left; color: rgba(255,255,255,0.5); font-weight: 500;">Discard?</th>
+        <th style="padding: 10px 12px; text-align: left; color: rgba(255,255,255,0.5); font-weight: 500;">Driver</th>
+        <th style="padding: 10px 12px; text-align: right; color: rgba(255,255,255,0.5); font-weight: 500;">Lap Time (s)</th>
+        <th style="padding: 10px 12px; text-align: right; color: rgba(255,255,255,0.5); font-weight: 500;">VE</th>
+        <th style="padding: 10px 12px; text-align: right; color: rgba(255,255,255,0.5); font-weight: 500;">Z-Score</th>
+        <th style="padding: 10px 12px; text-align: left; color: rgba(255,255,255,0.5); font-weight: 500;">Session</th>
+      </tr>
+    </thead>
+  `;
+  const tbody = document.createElement('tbody');
+  const checkboxes = [];
+  outliers.forEach((lap, i) => {
+    const tr = document.createElement('tr');
+    tr.style.cssText = `border-top: 1px solid rgba(255,255,255,0.07); ${i % 2 === 0 ? 'background: rgba(255,255,255,0.02);' : ''}`;
+    const isSlow = lap.lap_time > lap.mean;
+    const color = isSlow ? '#f97316' : '#60a5fa';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = true; // default: discard outliers
+    cb.style.cssText = 'cursor: pointer; width: 16px; height: 16px;';
+    checkboxes.push({ cb, lap });
+    const td0 = document.createElement('td');
+    td0.style.cssText = 'padding: 9px 12px; text-align: center;';
+    td0.appendChild(cb);
+    tr.appendChild(td0);
+    tr.innerHTML += `
+      <td style="padding: 9px 12px; color: #e2e2e2;">${lap.driver}</td>
+      <td style="padding: 9px 12px; text-align: right; color: ${color}; font-variant-numeric: tabular-nums;">${lap.lap_time.toFixed(3)}</td>
+      <td style="padding: 9px 12px; text-align: right; color: rgba(255,255,255,0.6); font-variant-numeric: tabular-nums;">${(lap.ve_used * 100).toFixed(3)}%</td>
+      <td style="padding: 9px 12px; text-align: right; color: ${color}; font-variant-numeric: tabular-nums;">${lap.z_score.toFixed(2)}σ</td>
+      <td style="padding: 9px 12px; color: rgba(255,255,255,0.45);">${lap.session_type}</td>
+    `;
+    // Re-insert the checkbox (innerHTML overwrite removed it)
+    tr.cells[0].innerHTML = '';
+    tr.cells[0].appendChild(cb);
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  tableWrap.appendChild(table);
+  modal.appendChild(tableWrap);
+
+  const footer = document.createElement('div');
+  footer.style.cssText = 'display: flex; gap: 12px; justify-content: flex-end; align-items: center;';
+
+  const keepAllBtn = document.createElement('button');
+  keepAllBtn.className = 'btn btn-ghost';
+  keepAllBtn.textContent = 'Keep All';
+  keepAllBtn.onclick = () => {
+    overlay.remove();
+    onConfirm(allLaps);
+  };
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.className = 'btn btn-primary';
+  confirmBtn.textContent = 'Discard Checked & Continue';
+  confirmBtn.onclick = () => {
+    const toDiscard = new Set(checkboxes.filter(({ cb }) => cb.checked).map(({ lap }) => lap));
+    const kept = allLaps.filter(l => !toDiscard.has(l));
+    overlay.remove();
+    onConfirm(kept);
+  };
+
+  const countLabel = document.createElement('span');
+  countLabel.style.cssText = 'color: rgba(255,255,255,0.45); font-size: 0.85rem; flex: 1;';
+  const updateCount = () => {
+    const n = checkboxes.filter(({ cb }) => cb.checked).length;
+    countLabel.textContent = `${n} lap${n !== 1 ? 's' : ''} will be discarded`;
+  };
+  checkboxes.forEach(({ cb }) => cb.addEventListener('change', updateCount));
+  updateCount();
+
+  footer.appendChild(countLabel);
+  footer.appendChild(keepAllBtn);
+  footer.appendChild(confirmBtn);
+  modal.appendChild(footer);
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
 }
 
 // ============================================================================
@@ -437,25 +607,40 @@ async function handleXMLUpload(event) {
   if (files.length === 0) return;
 
   try {
+    let newLaps = [];
     for (const file of files) {
       const laps = await parseXMLFile(file);
-      state.xmlData = state.xmlData.concat(laps);
+      newLaps = newLaps.concat(laps);
     }
-    updateDataStatus();
-    updateTrackDropdowns();
+
+    // Bug fix 3: detect outliers and let user review before committing
+    const { clean, outliers } = detectOutliers(newLaps);
+    if (outliers.length > 0) {
+      showOutlierModal(newLaps, outliers, (keptLaps) => {
+        state.xmlData = state.xmlData.concat(keptLaps);
+        const discarded = newLaps.length - keptLaps.length;
+        updateDataStatus(discarded > 0 ? `(${discarded} outlier lap${discarded > 1 ? 's' : ''} discarded)` : '');
+        updateTrackDropdowns();
+      });
+    } else {
+      state.xmlData = state.xmlData.concat(newLaps);
+      updateDataStatus();
+      updateTrackDropdowns();
+    }
   } catch (error) {
     alert(`Error loading XML: ${error.message}`);
   }
 }
 
-function updateDataStatus() {
+function updateDataStatus(suffix = '') {
   if (state.xmlData.length === 0) {
     elements.dataStatusLabel.textContent = 'No data loaded';
     elements.buildInterpolatorBtn.disabled = true;
     elements.trackDropdown.disabled = true;
     return;
   }
-  elements.dataStatusLabel.textContent = `Loaded: ${state.xmlData.length} laps from ${new Set(state.xmlData.map(l => l.track)).size} tracks`;
+  const base = `Loaded: ${state.xmlData.length} laps from ${new Set(state.xmlData.map(l => l.track)).size} tracks`;
+  elements.dataStatusLabel.textContent = suffix ? `${base} ${suffix}` : base;
   elements.trackDropdown.disabled = false;
 }
 
@@ -536,6 +721,7 @@ function handleDriverSelection(event) {
 function updateSelectedDriversList() {
   if (state.selectedDrivers.length === 0) {
     elements.selectedDriversList.innerHTML = '<p style="margin: 0; color: var(--text-muted);">No drivers selected</p>';
+    elements.driverCarInfo.innerHTML = '';
     return;
   }
 
@@ -549,11 +735,43 @@ function updateSelectedDriversList() {
   html += `<div><strong>VE range:</strong> ${veRange}</div>`;
   
   elements.selectedDriversList.innerHTML = html;
+
+  // Display car information for each selected driver
+  let carInfoHtml = '<div style="border-top: 1px solid rgba(255,255,255,0.1); padding-top: 12px; margin-top: 12px;">';
+  carInfoHtml += '<strong>Driver Cars:</strong><br>';
+  const driverCars = new Map();
+  state.xmlData.forEach(lap => {
+    if (state.selectedDrivers.includes(lap.driver) && !driverCars.has(lap.driver)) {
+      driverCars.set(lap.driver, { car_type: lap.car_type, team_name: lap.team_name, car_number: lap.car_number });
+    }
+  });
+  driverCars.forEach((carInfo, driver) => {
+    const carDisplay = carInfo.car_number ? `#${carInfo.car_number} ${carInfo.car_type}` : carInfo.car_type;
+    const teamDisplay = carInfo.team_name ? ` (${carInfo.team_name})` : '';
+    carInfoHtml += `<div style="margin: 6px 0; font-size: 0.9rem; color: rgba(255,255,255,0.8);">${driver}: ${carDisplay}${teamDisplay}</div>`;
+  });
+  carInfoHtml += '</div>';
+  elements.driverCarInfo.innerHTML = carInfoHtml;
 }
 
 function buildTeamInterpolator() {
   if (state.selectedDrivers.length === 0) {
     alert('Select at least one driver');
+    return;
+  }
+
+  // Check that all selected drivers use the same car
+  const driverCars = new Map();
+  state.xmlData.forEach(lap => {
+    if (state.selectedDrivers.includes(lap.driver) && !driverCars.has(lap.driver)) {
+      driverCars.set(lap.driver, lap.car_type);
+    }
+  });
+  
+  const carTypes = Array.from(driverCars.values());
+  const uniqueCarTypes = new Set(carTypes);
+  if (uniqueCarTypes.size > 1) {
+    alert(`Cannot build team interpolator: selected drivers use different cars.\n\n${Array.from(driverCars.entries()).map(([driver, car]) => `${driver}: ${car}`).join('\n')}`);
     return;
   }
 
@@ -587,8 +805,29 @@ function buildTeamInterpolator() {
     aggregatedData: aggregatedData,
   };
 
+  // Bug fix 1: Auto-update Full Push lap time and VE from data
+  // Find the min-VE (full push) point in the aggregated data — that's the baseline
+  const fullPushPoint = aggregatedData.reduce((a, b) => a.ve_used > b.ve_used ? a : b);
+  if (state.inputs['lap_time_s']) {
+    state.inputs['lap_time_s'].value = fullPushPoint.mean_laptime.toFixed(3);
+  }
+  if (state.inputs['ve_full_push']) {
+    // Convert from absolute value (0.039) to percentage (3.9) to match input field expectations
+    state.inputs['ve_full_push'].value = (fullPushPoint.ve_used * 100).toFixed(6);
+  }
+
   saveToLocalStorage();
   updateModeIndicator();
+  calculate();
+}
+
+function clearTeamInterpolator() {
+  state.currentInterpolator = new LinearInterpolator(HARDCODED_VE, HARDCODED_LAPTIME);
+  state.interpolatorMode = 'hardcoded';
+  state.teamInfo = null;
+  
+  updateModeIndicator();
+  clearLocalStorage();
   calculate();
 }
 
@@ -909,10 +1148,19 @@ function computeStintSegments(result, d) {
     const scenario = validScenarioFor(stintLaps, d);
     if (!scenario) break;
     const driveS = stintLaps * scenario.lt * (1 + d.chaos_factor);
-    const pitS = refuelTime(stintLaps * scenario.ve * 100, isTyreChange, d);
+    const fuelAdded = stintLaps * scenario.ve * 100;
+    const pitS = refuelTime(fuelAdded, isTyreChange, d);
     segments.push({ type: 'stint', start_s: clock, end_s: clock + driveS, ve_label: scenario.label, stint_num: i + 1 });
     clock += driveS;
-    segments.push({ type: 'pit', start_s: clock, end_s: clock + pitS });
+    segments.push({ 
+      type: 'pit', 
+      start_s: clock, 
+      end_s: clock + pitS, 
+      pit_lap: stopLap,
+      ve_refueled: fuelAdded,
+      is_tyre_change: isTyreChange,
+      pit_num: i + 1
+    });
     clock += pitS;
     prev = stopLap;
   }
@@ -929,6 +1177,13 @@ function drawGanttChart() {
   const canvas = elements.ganttCanvas;
   const ctx = canvas.getContext('2d');
   const d = state.data;
+  // Bug fix 2: if the canvas has zero client dimensions (panel is hidden), defer drawing
+  // until the comparison tab becomes active.
+  if (canvas.clientWidth === 0 || canvas.clientHeight === 0) {
+    state.ganttDirty = true;
+    return;
+  }
+  state.ganttDirty = false;
   const width = canvas.clientWidth * window.devicePixelRatio;
   const height = canvas.clientHeight * window.devicePixelRatio;
   canvas.width = width;
@@ -951,6 +1206,8 @@ function drawGanttChart() {
   const chartHeight = ch - marginTop - 60;
   const rowHeight = (chartHeight - 20) / plans.length;
   const raceMinutes = d.race_time_s / 60;
+  // Store segment data for hover detection
+  state.ganttSegments = [];
   ctx.font = '13px Inter, sans-serif';
   ctx.fillStyle = 'rgba(255,255,255,0.7)';
   ctx.fillText('Race timeline (minutes)', marginLeft, 18);
@@ -984,6 +1241,15 @@ function drawGanttChart() {
       if (seg.type === 'pit') {
         ctx.fillStyle = '#374151';
         ctx.fillRect(segX, y + rowHeight * 0.38, segW, rowHeight * 0.24);
+        // Store pit segment bounds for hover detection - match visual pit position with padding
+        state.ganttSegments.push({
+          type: 'pit',
+          x: segX,
+          y: y + rowHeight * 0.35,  // Start slightly above the pit
+          w: segW,
+          h: rowHeight * 0.3,  // Cover the pit with slight padding above and below
+          data: seg
+        });
       } else {
         ctx.fillStyle = VE_COLORS[seg.ve_label] || '#888';
         ctx.fillRect(segX, y, segW, rowHeight * 0.6);
@@ -1005,6 +1271,43 @@ function drawGanttChart() {
     ctx.fillStyle = 'rgba(255,255,255,0.8)';
     ctx.fillText(key, x + 40, y - 1);
   });
+}
+
+// Show tooltip on Gantt chart pit stop hover
+function showGanttTooltip(canvasX, canvasY, viewportX, viewportY) {
+  if (!state.ganttSegments) return;
+  
+  const hovered = state.ganttSegments.find(seg => 
+    canvasX >= seg.x && canvasX <= seg.x + seg.w &&
+    canvasY >= seg.y && canvasY <= seg.y + seg.h
+  );
+  
+  const tooltip = document.getElementById('ganttTooltip');
+  
+  if (hovered && hovered.data) {
+    const data = hovered.data;
+    const veLabel = (data.ve_refueled || 0).toFixed(1);
+    const tyreText = data.is_tyre_change ? 'Yes' : 'No';
+    
+    tooltip.innerHTML = `
+      <div style="font-weight: 600; margin-bottom: 4px;">Pit ${data.pit_num}</div>
+      <div>Lap: ${data.pit_lap}</div>
+      <div>VE Added: ${veLabel}%</div>
+      <div>Tyres: ${tyreText}</div>
+    `;
+    tooltip.style.display = 'block';
+    tooltip.style.left = (viewportX + 10) + 'px';
+    tooltip.style.top = (viewportY + 10) + 'px';
+  } else {
+    tooltip.style.display = 'none';
+  }
+}
+
+function hideGanttTooltip() {
+  const tooltip = document.getElementById('ganttTooltip');
+  if (tooltip) {
+    tooltip.style.display = 'none';
+  }
 }
 
 function debounce(fn, delay) {
@@ -1046,8 +1349,22 @@ function attachEventHandlers() {
   // Build interpolator button
   elements.buildInterpolatorBtn.addEventListener('click', buildTeamInterpolator);
   
-  // Clear data button
-  elements.clearDataBtn.addEventListener('click', clearAllData);
+  // Clear interpolator button
+  elements.clearInterpolatorBtn.addEventListener('click', clearTeamInterpolator);
+  
+  // Clear all data button
+  elements.clearAllDataBtn.addEventListener('click', clearAllData);
+  
+  // Gantt chart hover listener for pit stop tooltips
+  if (elements.ganttCanvas) {
+    elements.ganttCanvas.addEventListener('mousemove', (e) => {
+      const rect = elements.ganttCanvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      showGanttTooltip(x, y, e.clientX, e.clientY);
+    });
+    elements.ganttCanvas.addEventListener('mouseleave', hideGanttTooltip);
+  }
   
   window.addEventListener('resize', debounce(drawGanttChart, 200));
 }

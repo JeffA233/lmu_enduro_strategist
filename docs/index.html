@@ -1,3 +1,5 @@
+<!-- TODO: Add on-the-fly strategy calculation that shows the initial plan and updated strategies -->
+ 
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -20,7 +22,7 @@
     <header class="hero-card glass-card">
       <div>
         <h1>LMU Endurance Strategy Calculator</h1>
-        <p class="eyebrow">v0.2.0</p>
+        <p class="eyebrow">v0.2.1</p>
         <p class="eyebrow">By Nitin Murthy, 2026</p>
       </div>
     </header>
@@ -43,7 +45,6 @@
         <h2>Actions</h2>
         <div class="action-group">
           <button id="calculateButton" class="btn btn-primary">Calculate (click first)</button>
-          <!-- TODO: debug need to run GA solver twice to get the strategy comparison tab to work -->
           <button id="solverButton" class="btn btn-primary">Run GA Solver</button>
           <button id="resetButton" class="btn btn-secondary">Reset Defaults</button>
         </div>
@@ -95,7 +96,8 @@
           </div>
           <div style="display: flex; gap: 12px; margin-bottom: 20px;">
             <button id="buildInterpolatorBtn" class="btn btn-secondary" disabled>Build Team Interpolator</button>
-            <button id="clearDataBtn" class="btn btn-ghost">Clear Data</button>
+            <button id="clearInterpolatorBtn" class="btn btn-ghost">Clear Interpolator</button>
+            <button id="clearAllDataBtn" class="btn btn-ghost">Clear All Data</button>
           </div>
 
           <div id="modeIndicator" style="padding: 12px; background: rgba(255,255,255,0.04); border-radius: 8px; margin-bottom: 20px; font-size: 0.95rem;">
@@ -120,6 +122,7 @@
             <div id="selectedDriversList" style="padding: 12px; background: rgba(255,255,255,0.04); border-radius: 8px; font-size: 0.9rem;">
               <p style="margin: 0; color: var(--text-muted);">No drivers selected</p>
             </div>
+            <div id="driverCarInfo" style="padding: 12px; background: rgba(255,255,255,0.04); border-radius: 8px; font-size: 0.9rem; margin-top: 12px;"></div>
           </div>
         </div>
       </article>
@@ -591,5 +594,8 @@
   </script>
 
   <script src="app.js?v=1"></script>
+  
+  <!-- Gantt chart pit stop tooltip -->
+  <div id="ganttTooltip" style="display: none; position: fixed; background: rgba(20, 20, 30, 0.95); border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; padding: 10px 12px; font-size: 0.85rem; color: rgba(255,255,255,0.9); pointer-events: none; z-index: 1000; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,0.4);"></div>
 </body>
 </html>
