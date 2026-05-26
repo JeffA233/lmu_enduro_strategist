@@ -1,7 +1,7 @@
 const DEFAULTS = {
   race_hours: 6,
   lap_time_s: 105,
-  ve_full_push: 0.039,
+  ve_full_push: 3.9,
   N_tires: 100,
   MAX_STINTS_PER_SET: 2,
   DT_TIME: 32,
@@ -250,6 +250,7 @@ const elements = {
   clearAllDataBtn: document.getElementById('clearAllDataBtn'),
   modeIndicator: document.getElementById('modeIndicator'),
   raceTrackDropdown: document.getElementById('raceTrackDropdown'),
+  runGASolverTeamBtn: document.getElementById('runGASolverTeamBtn'),
 };
 
 const state = {
@@ -270,7 +271,8 @@ const state = {
 };
 
 // Create default hardcoded interpolator
-const HARDCODED_VE = [0.040, 0.039, 0.038, 0.037, 0.036];
+// VE values are absolute decimals (e.g. 0.039 = 3.9%) to match internal representation
+const HARDCODED_VE = [0.04, 0.039, 0.038, 0.037, 0.036];
 const HARDCODED_LAPTIME = [74, 74.2, 74.5, 75, 75.5];
 try {
   state.currentInterpolator = new LinearInterpolator(HARDCODED_VE, HARDCODED_LAPTIME);
@@ -288,8 +290,8 @@ function initInputs() {
     if (type === 'checkbox') {
       input.checked = DEFAULTS[key];
     } else {
-      // Convert VE from decimal to percent for display
-      const value = key === 've_full_push' ? DEFAULTS[key] * 100 : DEFAULTS[key];
+      // VE in DEFAULTS is already a percentage (e.g., 3.9 means 3.9%)
+      const value = DEFAULTS[key];
       input.value = value;
       input.inputMode = 'decimal';
     }
@@ -321,7 +323,8 @@ function getInputs() {
       if (type === 'checkbox') {
         value = DEFAULTS[key];
       } else {
-        value = DEFAULTS[key];
+        // For VE, DEFAULTS is in percentage; convert to decimal for calculations
+        value = key === 've_full_push' ? DEFAULTS[key] / 100 : DEFAULTS[key];
       }
     }
     if (key === 'n_simulations' || key === 'random_seed' || key === 'N_tires' || key === 'MAX_STINTS_PER_SET') {
@@ -385,12 +388,12 @@ function renderSummary(d) {
 function renderVeTable(d) {
   elements.veTableBody.innerHTML = '';
   const rows = [
-    { label: 'Full Push', ve: d.ve_full_push * 100, laps: d.laps_fp, ve_val: d.ve_full_push, fuel: d.fuel_fp, lapsSaved: 0 },
-    { label: '+1 lap save', ve: d.ve_fp1 * 100, laps: d.laps_fp1, ve_val: d.ve_fp1, fuel: d.fuel_fp1, lapsSaved: 1 },
-    { label: '+2 laps save', ve: d.ve_fp2 * 100, laps: d.laps_fp2, ve_val: d.ve_fp2, fuel: d.fuel_fp2, lapsSaved: 2 },
-    { label: '+3 laps save', ve: d.ve_fp3 * 100, laps: d.laps_fp3, ve_val: d.ve_fp3, fuel: d.fuel_fp3, lapsSaved: 3 },
-    { label: '+4 laps save', ve: d.ve_fp4 * 100, laps: d.laps_fp4, ve_val: d.ve_fp4, fuel: d.fuel_fp4, lapsSaved: 4 },
-    // { label: 'Wet', ve: d.wet_ve * 100, laps: d.laps_wet, ve_val: d.wet_ve, fuel: null },
+    { label: 'Full Push', ve: d.ve_full_push*100, laps: d.laps_fp, ve_val: d.ve_full_push, fuel: d.fuel_fp, lapsSaved: 0 },
+    { label: '+1 lap save', ve: d.ve_fp1*100, laps: d.laps_fp1, ve_val: d.ve_fp1, fuel: d.fuel_fp1, lapsSaved: 1 },
+    { label: '+2 laps save', ve: d.ve_fp2*100, laps: d.laps_fp2, ve_val: d.ve_fp2, fuel: d.fuel_fp2, lapsSaved: 2 },
+    { label: '+3 laps save', ve: d.ve_fp3*100, laps: d.laps_fp3, ve_val: d.ve_fp3, fuel: d.fuel_fp3, lapsSaved: 3 },
+    { label: '+4 laps save', ve: d.ve_fp4*100, laps: d.laps_fp4, ve_val: d.ve_fp4, fuel: d.fuel_fp4, lapsSaved: 4 },
+    // { label: 'Wet', ve: d.wet_ve*100, laps: d.laps_wet, ve_val: d.wet_ve, fuel: null },
   ];
   rows.forEach(row => {
     let lt;
@@ -818,6 +821,7 @@ function buildTeamInterpolator() {
 
   saveToLocalStorage();
   updateModeIndicator();
+  updateInterpolatorButtonVisibility();
   calculate();
 }
 
@@ -827,6 +831,7 @@ function clearTeamInterpolator() {
   state.teamInfo = null;
   
   updateModeIndicator();
+  updateInterpolatorButtonVisibility();
   clearLocalStorage();
   calculate();
 }
@@ -850,6 +855,7 @@ function clearAllData() {
   
   updateDataStatus();
   updateModeIndicator();
+  updateInterpolatorButtonVisibility();
   clearLocalStorage();
   calculate();
 }
@@ -863,6 +869,11 @@ function updateModeIndicator() {
     elements.modeIndicator.textContent = `📊 Using: Team Data (${drivers})`;
     elements.modeIndicator.style.color = '#22c55e';
   }
+}
+
+function updateInterpolatorButtonVisibility() {
+  const hasTeamInterpolator = state.interpolatorMode === 'team-data' && state.currentInterpolator !== null;
+  elements.runGASolverTeamBtn.style.display = hasTeamInterpolator ? 'inline-block' : 'none';
 }
 
 function saveToLocalStorage() {
@@ -952,8 +963,11 @@ function evaluateStrategy(stopLaps, d) {
   }
   const remaining = d.race_time_s - elapsedDrive - totalPit;
   if (remaining <= 0) return null;
-  const finalLaps = remaining / (d.lap_time_s * (1 + d.chaos_factor));
-  if (finalLaps < (1 / d.ve_full_push) * 0.7 || finalLaps * d.ve_full_push > 1.02) return null;
+  const finalLapTime = state.currentInterpolator ? state.currentInterpolator.interpolate(d.ve_full_push) : d.lap_time_s;
+  const finalLaps = remaining / (finalLapTime * (1 + d.chaos_factor));
+  // Final stint only needs the upper bound (can't exceed one tank); no minimum
+  // because there's no pit stop after it, so any positive length is valid.
+  if (finalLaps <= 0 || finalLaps * d.ve_full_push > 1.02) return null;
   const totalLaps = (stopLaps.length ? stopLaps[stopLaps.length - 1] : 0) + finalLaps;
   const finalFuelL = Math.ceil(Math.ceil(finalLaps) * d.ve_full_push * 100);
   return {
@@ -1096,7 +1110,15 @@ function runSolver() {
     URL.revokeObjectURL(worker._blobUrl);
     state.worker = null;
   };
-  worker.postMessage({ type: 'run', payload: data });
+  
+  // Prepare payload with interpolator data if available
+  const payload = { type: 'run', payload: data };
+  if (state.currentInterpolator && state.teamInfo && state.teamInfo.aggregatedData) {
+    payload.ve_array = state.teamInfo.aggregatedData.map(d => d.ve_used);
+    payload.laptime_array = state.teamInfo.aggregatedData.map(d => d.mean_laptime);
+  }
+  
+  worker.postMessage(payload);
 }
 
 function renderSolverResult(result, label) {
@@ -1354,6 +1376,17 @@ function attachEventHandlers() {
   
   // Clear all data button
   elements.clearAllDataBtn.addEventListener('click', clearAllData);
+  
+  // Run GA Solver with team interpolator button
+  elements.runGASolverTeamBtn.addEventListener('click', () => {
+    // Switch to Strat Solver tab and run solver
+    const tabButton = document.querySelector('[data-panel="solverPanel"]');
+    if (tabButton) {
+      tabButton.click();
+    }
+    // Trigger solver with current inputs
+    runSolver();
+  });
   
   // Gantt chart hover listener for pit stop tooltips
   if (elements.ganttCanvas) {

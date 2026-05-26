@@ -66,6 +66,14 @@ button, input {
   font-size: 0.8rem;
 }
 
+.eyebrow_warning {
+  margin: 0 0 12px;
+  color: var(--warning);
+  text-transform: uppercase;
+  letter-spacing: 0.24em;
+  font-size: 0.8rem;
+}
+
 h1 {
   margin: 0 0 12px;
   font-size: clamp(2.2rem, 3vw, 3.4rem);
