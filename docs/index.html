@@ -1,5 +1,3 @@
-<!-- TODO: Add on-the-fly strategy calculation that shows the initial plan and updated strategies -->
- 
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -22,7 +20,7 @@
     <header class="hero-card glass-card">
       <div>
         <h1>LMU Endurance Strategy Calculator</h1>
-        <p class="eyebrow">v0.2.2</p>
+        <p class="eyebrow">v0.2.3</p>
         <p class="eyebrow">By Nitin Murthy, 2026</p>
         <p class="eyebrow_warning"> Note: Still in Early Access; Strategies are guidelines, not set in stone.</p>
       </div>
@@ -40,9 +38,18 @@
           </label>
         </div>
         <div class="field-grid" id="inputGrid"></div>
+        <div class="action-group action-group-team" id="actionGroupTeam" style="display: none;">
+          <button id="calculateButtonTeam" class="btn btn-primary">Calculate (click first)</button>
+          <button id="solverButtonTeam" class="btn btn-primary">Run GA Solver (Team)</button>
+          <button id="resetButtonTeam" class="btn btn-secondary">Reset Defaults</button>
+        </div>
+        <div class="progress-shell" id="progressShellTeam" style="display: none;">
+          <div class="progress-label"><span id="progressLabelTeam">Idle</span></div>
+          <div class="progress-bar"><div id="progressFillTeam"></div></div>
+        </div>
       </article>
 
-      <aside class="glass-card actions-card">
+      <aside class="glass-card actions-card" id="actionsCard">
         <h2>Actions</h2>
         <div class="action-group">
           <button id="calculateButton" class="btn btn-primary">Calculate (click first)</button>
@@ -56,9 +63,26 @@
       </aside>
     </section>
 
+    <section class="race-summary-pinned glass-card">
+      <h2>Race Summary</h2>
+      <div class="summary-grid">
+        <div class="stat-card glass-card">
+          <span class="stat-label">Race Time</span>
+          <strong id="statRaceTime">6:00:00</strong>
+        </div>
+        <div class="stat-card glass-card">
+          <span class="stat-label">Approx. Laps</span>
+          <strong id="statLaps">206.0</strong>
+        </div>
+        <div class="stat-card glass-card">
+          <span class="stat-label">Full Push VE</span>
+          <strong id="statVe">3.90%</strong>
+        </div>
+      </div>
+    </section>
+
     <nav class="tabs" aria-label="Calculator tabs">
-      <button class="tab-button active" data-panel="summaryPanel">Summary</button>
-      <button class="tab-button" data-panel="dataPanel">Data &amp; Team</button>
+      <button class="tab-button active" data-panel="dataPanel">Data &amp; Team</button>
       <button class="tab-button" data-panel="vePanel">VE &amp; Fuel</button>
       <button class="tab-button" data-panel="gridPanel">Stint Grid</button>
       <button class="tab-button" data-panel="solverPanel">Strat Solver</button>
@@ -66,29 +90,7 @@
     </nav>
 
     <section class="tab-panels">
-      <article class="tab-panel active" id="summaryPanel">
-        <div class="summary-grid">
-          <div class="stat-card glass-card">
-            <span class="stat-label">Race Time</span>
-            <strong id="statRaceTime">6.0 h</strong>
-          </div>
-          <div class="stat-card glass-card">
-            <span class="stat-label">Approx. Laps</span>
-            <strong id="statLaps">206.0</strong>
-          </div>
-          <div class="stat-card glass-card">
-            <span class="stat-label">Full Push VE</span>
-            <strong id="statVe">3.90%</strong>
-          </div>
-          <!-- TODO: Plan out actual wet race handling -->
-          <!-- <div class="stat-card glass-card">
-            <span class="stat-label">Wet VE</span>
-            <strong id="statWetVe">4.30%</strong>
-          </div> -->
-        </div>
-      </article>
-
-      <article class="tab-panel" id="dataPanel">
+      <article class="tab-panel active" id="dataPanel">
         <div class="glass-card" style="padding: 24px;">
           <h3>XML Session Upload</h3>
           <div style="margin-bottom: 20px;">
@@ -104,6 +106,11 @@
 
           <div id="modeIndicator" style="padding: 12px; background: rgba(255,255,255,0.04); border-radius: 8px; margin-bottom: 20px; font-size: 0.95rem;">
             📊 Using: Hardcoded defaults
+          </div>
+
+          <div id="progressShellTeamData" style="display: none; margin-bottom: 20px;">
+            <div class="progress-label"><span id="progressLabelTeamData">Idle</span></div>
+            <div class="progress-bar"><div id="progressFillTeamData"></div></div>
           </div>
 
           <div style="border-top: 1px solid rgba(255,255,255,0.12); padding-top: 20px;">

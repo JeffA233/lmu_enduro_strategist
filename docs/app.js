@@ -14,7 +14,7 @@ const DEFAULTS = {
 };
 
 const INPUT_DEFINITIONS = [
-  { label: 'Race duration (h)', key: 'race_hours', type: 'number' },
+  { label: 'Race duration (hh:mm:ss)', key: 'race_hours', type: 'text' },
   { label: 'Lap time (s)', key: 'lap_time_s', type: 'number' },
   { label: 'Full-push VE/lap (%)', key: 've_full_push', type: 'number' },
   { label: 'Tyre sets available', key: 'N_tires', type: 'number' },
@@ -229,6 +229,8 @@ const elements = {
   resetButton: document.getElementById('resetButton'),
   progressLabel: document.getElementById('progressLabel'),
   progressFill: document.getElementById('progressFill'),
+  progressLabelTeamData: document.getElementById('progressLabelTeamData'),
+  progressFillTeamData: document.getElementById('progressFillTeamData'),
   statRaceTime: document.getElementById('statRaceTime'),
   statLaps: document.getElementById('statLaps'),
   statVe: document.getElementById('statVe'),
@@ -268,6 +270,7 @@ const state = {
   currentInterpolator: null,
   teamInfo: null,
   ganttSegments: [], // For hover detection on Gantt chart
+  teamModeActive: false, // Track whether team interpolator mode UI is active
 };
 
 // Create default hardcoded interpolator
@@ -280,6 +283,35 @@ try {
   console.error('Failed to create hardcoded interpolator:', e);
 }
 
+function timeStringToHours(timeStr) {
+  // Parse "h:mm:ss" or "hh:mm:ss" format and convert to decimal hours
+  // Also accepts plain decimal number strings for backwards compatibility
+  if (!timeStr || typeof timeStr !== 'string') return NaN;
+  const trimmed = timeStr.trim();
+  if (trimmed.indexOf(':') === -1) {
+    // Plain decimal fallback
+    return parseFloat(trimmed);
+  }
+  const parts = trimmed.split(':');
+  if (parts.length < 2 || parts.length > 3) return NaN;
+  const hours = parseInt(parts[0], 10);
+  const minutes = parseInt(parts[1], 10);
+  const seconds = parts.length === 3 ? parseFloat(parts[2]) : 0;
+  if (isNaN(hours) || isNaN(minutes) || isNaN(seconds)) return NaN;
+  if (minutes < 0 || minutes > 59 || seconds < 0 || seconds >= 60) return NaN;
+  return hours + minutes / 60 + seconds / 3600;
+}
+
+function hoursToTimeString(hours) {
+  // Convert decimal hours to "h:mm:ss" format
+  if (isNaN(hours) || hours < 0) return '0:00:00';
+  const totalSeconds = Math.round(hours * 3600);
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 function initInputs() {
   INPUT_DEFINITIONS.forEach(({ label, key, type }) => {
     const labelEl = document.createElement('label');
@@ -290,9 +322,8 @@ function initInputs() {
     if (type === 'checkbox') {
       input.checked = DEFAULTS[key];
     } else {
-      // VE in DEFAULTS is already a percentage (e.g., 3.9 means 3.9%)
       const value = DEFAULTS[key];
-      input.value = value;
+      input.value = key === 'race_hours' ? hoursToTimeString(value) : value;
       input.inputMode = 'decimal';
     }
     input.addEventListener('input', debounce(calculate, 280));
@@ -310,6 +341,10 @@ function getInputValue(key) {
   }
   const value = input.value.trim();
   if (value === '') return null;
+  if (key === 'race_hours') {
+    const hours = timeStringToHours(value);
+    return isNaN(hours) ? null : hours;
+  }
   const numValue = Number(value);
   // Convert VE from percent to decimal
   return key === 've_full_push' ? numValue / 100 : numValue;
@@ -379,7 +414,7 @@ function calculateDerived(d) {
 }
 
 function renderSummary(d) {
-  elements.statRaceTime.textContent = `${d.race_hours.toFixed(1)} h`;
+  elements.statRaceTime.textContent = hoursToTimeString(d.race_hours);
   elements.statLaps.textContent = `${d.laps_approx.toFixed(1)}`;
   elements.statVe.textContent = `${(d.ve_full_push * 100).toFixed(2)}%`;
   // elements.statWetVe.textContent = `${(d.wet_ve * 100).toFixed(2)}%`;
@@ -437,8 +472,13 @@ function clearSolver() {
 }
 
 function setProgress(percent, label) {
-  elements.progressFill.style.width = `${percent}%`;
-  elements.progressLabel.textContent = label;
+  if (state.teamModeActive) {
+    elements.progressFillTeamData.style.width = `${percent}%`;
+    elements.progressLabelTeamData.textContent = label;
+  } else {
+    elements.progressFill.style.width = `${percent}%`;
+    elements.progressLabel.textContent = label;
+  }
 }
 
 function appendSolverLog(text) {
@@ -822,6 +862,7 @@ function buildTeamInterpolator() {
   saveToLocalStorage();
   updateModeIndicator();
   updateInterpolatorButtonVisibility();
+  activateTeamModeUI();
   calculate();
 }
 
@@ -832,6 +873,7 @@ function clearTeamInterpolator() {
   
   updateModeIndicator();
   updateInterpolatorButtonVisibility();
+  deactivateTeamModeUI();
   clearLocalStorage();
   calculate();
 }
@@ -856,6 +898,7 @@ function clearAllData() {
   updateDataStatus();
   updateModeIndicator();
   updateInterpolatorButtonVisibility();
+  deactivateTeamModeUI();
   clearLocalStorage();
   calculate();
 }
@@ -874,6 +917,76 @@ function updateModeIndicator() {
 function updateInterpolatorButtonVisibility() {
   const hasTeamInterpolator = state.interpolatorMode === 'team-data' && state.currentInterpolator !== null;
   elements.runGASolverTeamBtn.style.display = hasTeamInterpolator ? 'inline-block' : 'none';
+}
+
+function activateTeamModeUI() {
+  state.teamModeActive = true;
+  const actionsCard = document.getElementById('actionsCard');
+  const raceSummaryPinned = document.querySelector('.race-summary-pinned');
+  
+  if (raceSummaryPinned) {
+    raceSummaryPinned.style.display = 'none';
+  }
+  
+  if (actionsCard) {
+    // Replace actions content with race summary
+    actionsCard.innerHTML = raceSummaryPinned ? raceSummaryPinned.innerHTML : '';
+    actionsCard.style.display = '';
+  }
+  
+  const actionGroupTeam = document.getElementById('actionGroupTeam');
+  if (actionGroupTeam) actionGroupTeam.style.display = 'none';
+  const progressShellTeam = document.getElementById('progressShellTeam');
+  if (progressShellTeam) progressShellTeam.style.display = 'none';
+  const progressShellTeamData = document.getElementById('progressShellTeamData');
+  if (progressShellTeamData) progressShellTeamData.style.display = 'flex';
+  updateModeIndicator();
+}
+
+function deactivateTeamModeUI() {
+  state.teamModeActive = false;
+  const raceSummaryPinned = document.querySelector('.race-summary-pinned');
+  const actionsCard = document.getElementById('actionsCard');
+  
+  if (raceSummaryPinned) {
+    raceSummaryPinned.style.display = '';
+  }
+  
+  if (actionsCard) {
+    // Restore original actions content
+    actionsCard.innerHTML = `
+      <h2>Actions</h2>
+      <div class="action-group">
+        <button id="calculateButton" class="btn btn-primary">Calculate (click first)</button>
+        <button id="solverButton" class="btn btn-primary">Run GA Solver</button>
+        <button id="resetButton" class="btn btn-secondary">Reset Defaults</button>
+      </div>
+      <div class="progress-shell">
+        <div class="progress-label"><span id="progressLabel">Idle</span></div>
+        <div class="progress-bar"><div id="progressFill"></div></div>
+      </div>
+    `;
+    actionsCard.style.display = '';
+    // Re-attach event listeners since we recreated the buttons
+    elements.calculateButton = document.getElementById('calculateButton');
+    elements.solverButton = document.getElementById('solverButton');
+    elements.resetButton = document.getElementById('resetButton');
+    elements.progressLabel = document.getElementById('progressLabel');
+    elements.progressFill = document.getElementById('progressFill');
+    attachEventHandlers();
+  }
+  
+  const actionGroupTeam = document.getElementById('actionGroupTeam');
+  if (actionGroupTeam) actionGroupTeam.style.display = 'none';
+  const progressShellTeam = document.getElementById('progressShellTeam');
+  if (progressShellTeam) progressShellTeam.style.display = 'none';
+  const progressShellTeamData = document.getElementById('progressShellTeamData');
+  if (progressShellTeamData) progressShellTeamData.style.display = 'none';
+  const progressFill = document.getElementById('progressFill');
+  if (progressFill) progressFill.style.width = '0%';
+  const progressFillTeamData = document.getElementById('progressFillTeamData');
+  if (progressFillTeamData) progressFillTeamData.style.width = '0%';
+  updateModeIndicator();
 }
 
 function saveToLocalStorage() {
@@ -1352,7 +1465,25 @@ function attachEventHandlers() {
       if (type === 'checkbox') {
         input.checked = DEFAULTS[key];
       } else {
-        input.value = DEFAULTS[key];
+        input.value = key === 'race_hours' ? hoursToTimeString(DEFAULTS[key]) : DEFAULTS[key];
+      }
+    });
+    calculate();
+  });
+
+  // Team mode duplicate buttons
+  const calculateButtonTeam = document.getElementById('calculateButtonTeam');
+  const solverButtonTeam = document.getElementById('solverButtonTeam');
+  const resetButtonTeam = document.getElementById('resetButtonTeam');
+  if (calculateButtonTeam) calculateButtonTeam.addEventListener('click', calculate);
+  if (solverButtonTeam) solverButtonTeam.addEventListener('click', runSolver);
+  if (resetButtonTeam) resetButtonTeam.addEventListener('click', () => {
+    INPUT_DEFINITIONS.forEach(({ key, type }) => {
+      const input = state.inputs[key];
+      if (type === 'checkbox') {
+        input.checked = DEFAULTS[key];
+      } else {
+        input.value = key === 'race_hours' ? hoursToTimeString(DEFAULTS[key]) : DEFAULTS[key];
       }
     });
     calculate();
