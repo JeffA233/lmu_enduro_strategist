@@ -312,6 +312,32 @@ function hoursToTimeString(hours) {
   return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function lapTimeStringToDecimal(timeStr) {
+  // Parse "m:ss.sss" or "mm:ss.sss" format and convert to decimal seconds
+  // Also accepts plain decimal number strings for backwards compatibility
+  if (!timeStr || typeof timeStr !== 'string') return NaN;
+  const trimmed = timeStr.trim();
+  if (trimmed.indexOf(':') === -1) {
+    // Plain decimal fallback
+    return parseFloat(trimmed);
+  }
+  const parts = trimmed.split(':');
+  if (parts.length !== 2) return NaN;
+  const minutes = parseInt(parts[0], 10);
+  const seconds = parseFloat(parts[1]);
+  if (isNaN(minutes) || isNaN(seconds)) return NaN;
+  if (minutes < 0 || seconds < 0 || seconds >= 60) return NaN;
+  return minutes * 60 + seconds;
+}
+
+function decimalToLapTimeString(seconds) {
+  // Convert decimal seconds to "m:ss.sss" format
+  if (isNaN(seconds) || seconds < 0) return '0:00.000';
+  const minutes = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${minutes}:${String(secs.toFixed(3)).padStart(6, '0')}`;
+}
+
 function initInputs() {
   INPUT_DEFINITIONS.forEach(({ label, key, type }) => {
     const labelEl = document.createElement('label');
@@ -323,7 +349,13 @@ function initInputs() {
       input.checked = DEFAULTS[key];
     } else {
       const value = DEFAULTS[key];
-      input.value = key === 'race_hours' ? hoursToTimeString(value) : value;
+      if (key === 'race_hours') {
+        input.value = hoursToTimeString(value);
+      } else if (key === 'lap_time_s') {
+        input.value = decimalToLapTimeString(value);
+      } else {
+        input.value = value;
+      }
       input.inputMode = 'decimal';
     }
     input.addEventListener('input', debounce(calculate, 280));
@@ -344,6 +376,10 @@ function getInputValue(key) {
   if (key === 'race_hours') {
     const hours = timeStringToHours(value);
     return isNaN(hours) ? null : hours;
+  }
+  if (key === 'lap_time_s') {
+    const seconds = lapTimeStringToDecimal(value);
+    return isNaN(seconds) ? null : seconds;
   }
   const numValue = Number(value);
   // Convert VE from percent to decimal
@@ -432,13 +468,13 @@ function renderVeTable(d) {
   ];
   rows.forEach(row => {
     let lt;
-    if (state.currentInterpolator) {
+    if (state.interpolatorMode === 'team-data' && state.currentInterpolator) {
       lt = state.currentInterpolator.interpolate(row.ve_val);
     } else {
       lt = calculateFallbackLapTime(d.lap_time_s, row.lapsSaved);
     }
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${row.label}</td><td>${row.ve.toFixed(2)}%</td><td>${row.laps}</td><td>${lt.toFixed(2)}s</td><td>${row.fuel === null ? '—' : row.fuel.toFixed(2)}</td>`;
+    tr.innerHTML = `<td>${row.label}</td><td>${row.ve.toFixed(2)}%</td><td>${row.laps}</td><td>${decimalToLapTimeString(lt)}</td><td>${row.fuel === null ? '—' : row.fuel.toFixed(2)}</td>`;
     elements.veTableBody.appendChild(tr);
   });
 }
@@ -852,7 +888,7 @@ function buildTeamInterpolator() {
   // Find the min-VE (full push) point in the aggregated data — that's the baseline
   const fullPushPoint = aggregatedData.reduce((a, b) => a.ve_used > b.ve_used ? a : b);
   if (state.inputs['lap_time_s']) {
-    state.inputs['lap_time_s'].value = fullPushPoint.mean_laptime.toFixed(3);
+    state.inputs['lap_time_s'].value = decimalToLapTimeString(fullPushPoint.mean_laptime);
   }
   if (state.inputs['ve_full_push']) {
     // Convert from absolute value (0.039) to percentage (3.9) to match input field expectations
