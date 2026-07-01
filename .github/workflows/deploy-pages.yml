@@ -1,0 +1,73 @@
+name: Deploy Pages (multi-branch docs)
+
+on:
+  push:
+    branches:
+      - main
+      - noxml
+      # add more branch names here as needed
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+
+      - name: Checkout noxml
+        uses: actions/checkout@v4
+        with:
+          ref: noxml
+          path: noxml
+
+      # Add one more block like this per extra branch:
+      # - name: Checkout <branch>
+      #   uses: actions/checkout@v4
+      #   with:
+      #     ref: <branch>
+      #     path: <branch>
+
+      - name: Assemble site
+        run: |
+          set -e
+          mkdir -p _site
+
+          # main's docs/ becomes the site root
+          cp -r main/docs/. _site/
+
+          # noxml's docs/ becomes /noxml/
+          mkdir -p _site/noxml
+          cp -r noxml/docs/. _site/noxml/
+
+          # Repeat for any additional branch:
+          # mkdir -p _site/<branch>
+          # cp -r <branch>/docs/. _site/<branch>/
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
