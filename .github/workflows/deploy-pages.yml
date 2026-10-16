@@ -27,11 +27,11 @@ jobs:
           ref: main
           path: main
 
-      - name: Checkout noxml
-        uses: actions/checkout@v4
-        with:
-          ref: noxml
-          path: noxml
+      # - name: Checkout noxml
+      #   uses: actions/checkout@v4
+      #   with:
+      #     ref: noxml
+      #     path: noxml
 
       # Add one more block like this per extra branch:
       # - name: Checkout <branch>
@@ -48,9 +48,9 @@ jobs:
           # main's docs/ becomes the site root
           cp -r main/docs/. _site/
 
-          # noxml's docs/ becomes /noxml/
-          mkdir -p _site/noxml
-          cp -r noxml/docs/. _site/noxml/
+          # # noxml's docs/ becomes /noxml/
+          # mkdir -p _site/noxml
+          # cp -r noxml/docs/. _site/noxml/
 
           # Repeat for any additional branch:
           # mkdir -p _site/<branch>
