@@ -249,6 +249,25 @@ h1 {
   margin-bottom: 20px;
 }
 
+.actions-summary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 24px;
+}
+
+.actions-summary .stat-card {
+  padding: 12px 8px;
+}
+
+.actions-summary .stat-label {
+  font-size: 0.8rem;
+}
+
+.actions-summary .stat-card strong {
+  color: var(--accent);
+  font-size: 1.35rem;
+}
+
 .race-summary-pinned {
   padding: 24px;
   margin-bottom: 20px;

@@ -35,6 +35,8 @@ const VE_COLORS = {
   '+3 laps save': '#f97316',
   '+4 laps save': '#ef4444',
 };
+const MIN_LAPS_PER_VE_POINT = 3;
+const MAX_VE_LAPTIME_SLOWDOWN = 0.10;
 
 // ============================================================================
 // Linear Interpolator (port from scipy.interp1d)
@@ -65,6 +67,11 @@ class LinearInterpolator {
     const y0 = this.y[i];
     const y1 = this.y[i + 1];
     return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+  }
+
+  supports(ve) {
+    const roundedVe = Math.round(ve * 10000) / 10000;
+    return roundedVe >= this.x[0] && roundedVe <= this.x[this.x.length - 1];
   }
 }
 
@@ -168,14 +175,27 @@ function extractDriversForTrack(lapRecords, track) {
     .map(([driver, count]) => ({ driver, count }));
 }
 
-function extractTeamLaps(lapRecords, track, drivers) {
+function extractCarTypesForTrack(lapRecords, track) {
+  return Array.from(new Set(
+    lapRecords
+      .filter(lap => lap.track === track)
+      .map(lap => lap.car_type)
+  )).sort();
+}
+
+function extractDriversForTrackAndCarType(lapRecords, track, carType) {
+  const matchingLaps = lapRecords.filter(lap => lap.track === track && lap.car_type === carType);
+  return extractDriversForTrack(matchingLaps, track);
+}
+
+function extractTeamLaps(lapRecords, track, drivers, carType) {
   const driverSet = new Set(drivers);
   return lapRecords
-    .filter(lap => lap.track === track && driverSet.has(lap.driver))
+    .filter(lap => lap.track === track && lap.car_type === carType && driverSet.has(lap.driver))
     .map(lap => ({ ve_used: lap.ve_used, lap_time: lap.lap_time }));
 }
 
-function extractVeLaptimeRelationship(laps, minValidLaps = 3) {
+function extractVeLaptimeRelationship(laps, minValidLaps = MIN_LAPS_PER_VE_POINT) {
   const groups = new Map();
   laps.forEach(lap => {
     const veRounded = Math.round(lap.ve_used * 10000) / 10000;
@@ -190,26 +210,23 @@ function extractVeLaptimeRelationship(laps, minValidLaps = 3) {
   const groupSizes = Array.from(groups.values()).map(v => v.length);
   console.log(`Group sizes: ${groupSizes.join(', ')}`);
 
-  // Try with progressively more lenient criteria
-  for (let minLaps of [minValidLaps, 2, 1]) {
-    const aggregated = [];
-    for (const [ve, laptimes] of groups.entries()) {
-      if (laptimes.length >= minLaps) {
-        const mean = laptimes.reduce((a, b) => a + b, 0) / laptimes.length;
-        const std = Math.sqrt(
-          laptimes.reduce((sq, val) => sq + Math.pow(val - mean, 2), 0) / laptimes.length
-        );
-        aggregated.push({ ve_used: ve, mean_laptime: mean, count: laptimes.length, std });
-      }
-    }
-
-    if (aggregated.length >= 2) {
-      console.log(`Aggregated data created with ${aggregated.length} groups (minLaps threshold: ${minLaps})`);
-      return aggregated.sort((a, b) => a.ve_used - b.ve_used);
+  const aggregated = [];
+  for (const [ve, laptimes] of groups.entries()) {
+    if (laptimes.length >= minValidLaps) {
+      const mean = laptimes.reduce((a, b) => a + b, 0) / laptimes.length;
+      const std = Math.sqrt(
+        laptimes.reduce((sq, val) => sq + Math.pow(val - mean, 2), 0) / laptimes.length
+      );
+      aggregated.push({ ve_used: ve, mean_laptime: mean, count: laptimes.length, std });
     }
   }
 
-  console.error(`Failed to aggregate data: only ${groups.size} unique VE values found`);
+  if (aggregated.length >= 2) {
+    console.log(`Aggregated data created with ${aggregated.length} groups (minimum ${minValidLaps} laps per VE value)`);
+    return aggregated.sort((a, b) => a.ve_used - b.ve_used);
+  }
+
+  console.error(`Failed to aggregate data: fewer than 2 VE values have at least ${minValidLaps} laps each`);
   return null;
 }
 
@@ -244,6 +261,7 @@ const elements = {
   xmlFileInput: document.getElementById('xmlFileInput'),
   dataStatusLabel: document.getElementById('dataStatusLabel'),
   trackDropdown: document.getElementById('trackDropdown'),
+  carTypeDropdown: document.getElementById('carTypeDropdown'),
   driverSelect: document.getElementById('driverSelect'),
   selectedDriversList: document.getElementById('selectedDriversList'),
   driverCarInfo: document.getElementById('driverCarInfo'),
@@ -265,6 +283,7 @@ const state = {
   // Team data state
   xmlData: [],
   selectedTrack: null,
+  selectedCarType: null,
   selectedDrivers: [],
   interpolatorMode: 'hardcoded',
   currentInterpolator: null,
@@ -425,6 +444,13 @@ function calculateFallbackLapTime(baseLapTime, lapsSaved) {
   return baseLapTime * (1 + 0.005 * lapsSaved);
 }
 
+function isVeSupported(ve, fullPushVe) {
+  if (state.interpolatorMode !== 'team-data' || !state.currentInterpolator) return true;
+  if (!state.currentInterpolator.supports(ve) || !state.currentInterpolator.supports(fullPushVe)) return false;
+  const fullPushLapTime = state.currentInterpolator.interpolate(fullPushVe);
+  return state.currentInterpolator.interpolate(ve) <= fullPushLapTime * (1 + MAX_VE_LAPTIME_SLOWDOWN);
+}
+
 function calculateDerived(d) {
   const lapsFp = Math.floor(1 / d.ve_full_push);
   const lapsFp1 = lapsFp + 1;
@@ -466,7 +492,7 @@ function renderVeTable(d) {
     { label: '+4 laps save', ve: d.ve_fp4*100, laps: d.laps_fp4, ve_val: d.ve_fp4, fuel: d.fuel_fp4, lapsSaved: 4 },
     // { label: 'Wet', ve: d.wet_ve*100, laps: d.laps_wet, ve_val: d.wet_ve, fuel: null },
   ];
-  rows.forEach(row => {
+  rows.filter(row => isVeSupported(row.ve_val, d.ve_full_push)).forEach(row => {
     let lt;
     if (state.interpolatorMode === 'team-data' && state.currentInterpolator) {
       lt = state.currentInterpolator.interpolate(row.ve_val);
@@ -481,6 +507,16 @@ function renderVeTable(d) {
 
 function renderGridTable(d) {
   elements.gridTableBody.innerHTML = '';
+  const modes = [
+    { ve: d.ve_full_push },
+    { ve: d.ve_fp1 },
+    { ve: d.ve_fp2 },
+    { ve: d.ve_fp3 },
+    { ve: d.ve_fp4 },
+  ];
+  elements.gridTableBody.closest('table').querySelectorAll('th[data-ve-mode]').forEach((header, index) => {
+    header.hidden = !isVeSupported(modes[index].ve, d.ve_full_push);
+  });
   const lapsOnPlan = Math.ceil(d.laps_approx);
   const scenarios = [
     { name: 'Negative 2', laps: lapsOnPlan - 2 },
@@ -491,7 +527,10 @@ function renderGridTable(d) {
   ];
   scenarios.forEach(item => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${item.name}</td><td>${item.laps}</td><td>${(item.laps / d.laps_fp1).toFixed(3)}</td><td>${(item.laps / d.laps_fp2).toFixed(3)}</td><td>${(item.laps / d.laps_fp3).toFixed(3)}</td><td>${(item.laps / d.laps_fp4).toFixed(3)}</td>`;
+    const stintCounts = modes
+      .map((mode, index) => isVeSupported(mode.ve, d.ve_full_push) ? `<td>${(item.laps / [d.laps_fp, d.laps_fp1, d.laps_fp2, d.laps_fp3, d.laps_fp4][index]).toFixed(3)}</td>` : '')
+      .join('');
+    tr.innerHTML = `<td>${item.name}</td><td>${item.laps}</td>${stintCounts}`;
     elements.gridTableBody.appendChild(tr);
   });
 }
@@ -725,13 +764,20 @@ function updateDataStatus(suffix = '') {
 
 function updateTrackDropdowns() {
   const tracks = extractUniqueTracks(state.xmlData);
+
+  if (tracks.length > 0 && state.selectedTrack && !tracks.includes(state.selectedTrack)) {
+    state.selectedTrack = tracks[0];
+    if (state.interpolatorMode === 'team-data' && state.teamInfo?.track !== state.selectedTrack) {
+      clearTeamInterpolator();
+    }
+  }
   
   // Update data tab track dropdown
   elements.trackDropdown.innerHTML = tracks.map(t => `<option value="${t}">${t}</option>`).join('');
   if (tracks.length > 0 && !state.selectedTrack) {
     state.selectedTrack = tracks[0];
-    elements.trackDropdown.value = state.selectedTrack;
   }
+  if (state.selectedTrack) elements.trackDropdown.value = state.selectedTrack;
   
   // Update race parameters track dropdown
   const currentTracks = [{ label: 'Hardcoded (no data)', value: null }, ...tracks.map(t => ({ label: t, value: t }))];
@@ -741,18 +787,40 @@ function updateTrackDropdowns() {
   if (state.selectedTrack) {
     elements.raceTrackDropdown.value = state.selectedTrack;
   }
-  
+
+  updateCarTypeDropdown();
   updateDriverDropdown();
 }
 
+function updateCarTypeDropdown() {
+  const carTypes = state.selectedTrack
+    ? extractCarTypesForTrack(state.xmlData, state.selectedTrack)
+    : [];
+  elements.carTypeDropdown.innerHTML = carTypes
+    .map(carType => `<option value="${carType}">${carType}</option>`)
+    .join('');
+
+  if (carTypes.length > 0) {
+    if (!carTypes.includes(state.selectedCarType)) {
+      state.selectedCarType = carTypes[0];
+    }
+    elements.carTypeDropdown.value = state.selectedCarType;
+    elements.carTypeDropdown.disabled = false;
+  } else {
+    state.selectedCarType = null;
+    elements.carTypeDropdown.innerHTML = '<option>No car types available</option>';
+    elements.carTypeDropdown.disabled = true;
+  }
+}
+
 function updateDriverDropdown() {
-  if (!state.selectedTrack) {
+  if (!state.selectedTrack || !state.selectedCarType) {
     elements.driverSelect.innerHTML = '<option>No track selected</option>';
     elements.driverSelect.disabled = true;
     return;
   }
 
-  const drivers = extractDriversForTrack(state.xmlData, state.selectedTrack);
+  const drivers = extractDriversForTrackAndCarType(state.xmlData, state.selectedTrack, state.selectedCarType);
   elements.driverSelect.innerHTML = drivers
     .map(d => `<option value="${d.driver}">${d.driver} (${d.count} laps)</option>`)
     .join('');
@@ -762,7 +830,9 @@ function updateDriverDropdown() {
 function handleTrackChange(event) {
   state.selectedTrack = event.target.value;
   elements.raceTrackDropdown.value = state.selectedTrack || '';
+  state.selectedCarType = null;
   state.selectedDrivers = [];
+  updateCarTypeDropdown();
   updateDriverDropdown();
   updateSelectedDriversList();
   elements.buildInterpolatorBtn.disabled = true;
@@ -772,12 +842,26 @@ function handleRaceTrackChange(event) {
   const newTrack = event.target.value || null;
   if (newTrack !== state.selectedTrack) {
     state.selectedTrack = newTrack;
+    if (state.interpolatorMode === 'team-data' && (!newTrack || state.teamInfo?.track !== newTrack)) {
+      clearTeamInterpolator();
+    }
+    elements.raceTrackDropdown.value = newTrack || '';
     elements.trackDropdown.value = newTrack || '';
+    state.selectedCarType = null;
     state.selectedDrivers = [];
+    updateCarTypeDropdown();
     updateDriverDropdown();
     updateSelectedDriversList();
     elements.buildInterpolatorBtn.disabled = true;
   }
+}
+
+function handleCarTypeChange(event) {
+  state.selectedCarType = event.target.value || null;
+  state.selectedDrivers = [];
+  updateDriverDropdown();
+  updateSelectedDriversList();
+  elements.buildInterpolatorBtn.disabled = true;
 }
 
 function handleDriverSelection(event) {
@@ -804,7 +888,7 @@ function updateSelectedDriversList() {
     return;
   }
 
-  const teamLaps = extractTeamLaps(state.xmlData, state.selectedTrack, state.selectedDrivers);
+  const teamLaps = extractTeamLaps(state.xmlData, state.selectedTrack, state.selectedDrivers, state.selectedCarType);
   const veRange = teamLaps.length > 0 
     ? `${Math.min(...teamLaps.map(l => l.ve_used)).toFixed(4)} - ${Math.max(...teamLaps.map(l => l.ve_used)).toFixed(4)}`
     : 'N/A';
@@ -820,7 +904,7 @@ function updateSelectedDriversList() {
   carInfoHtml += '<strong>Driver Cars:</strong><br>';
   const driverCars = new Map();
   state.xmlData.forEach(lap => {
-    if (state.selectedDrivers.includes(lap.driver) && !driverCars.has(lap.driver)) {
+    if (lap.track === state.selectedTrack && lap.car_type === state.selectedCarType && state.selectedDrivers.includes(lap.driver) && !driverCars.has(lap.driver)) {
       driverCars.set(lap.driver, { car_type: lap.car_type, team_name: lap.team_name, car_number: lap.car_number });
     }
   });
@@ -842,7 +926,7 @@ function buildTeamInterpolator() {
   // Check that all selected drivers use the same car
   const driverCars = new Map();
   state.xmlData.forEach(lap => {
-    if (state.selectedDrivers.includes(lap.driver) && !driverCars.has(lap.driver)) {
+    if (lap.track === state.selectedTrack && lap.car_type === state.selectedCarType && state.selectedDrivers.includes(lap.driver) && !driverCars.has(lap.driver)) {
       driverCars.set(lap.driver, lap.car_type);
     }
   });
@@ -854,7 +938,7 @@ function buildTeamInterpolator() {
     return;
   }
 
-  const teamLaps = extractTeamLaps(state.xmlData, state.selectedTrack, state.selectedDrivers);
+  const teamLaps = extractTeamLaps(state.xmlData, state.selectedTrack, state.selectedDrivers, state.selectedCarType);
   if (teamLaps.length < 10) {
     alert(`Insufficient data: ${teamLaps.length} laps (need at least 10)`);
     return;
@@ -863,7 +947,7 @@ function buildTeamInterpolator() {
   const aggregatedData = extractVeLaptimeRelationship(teamLaps);
   if (!aggregatedData) {
     alert(
-      `Unable to build interpolator: your ${teamLaps.length} laps don't have enough distinct VE values or grouping. ` +
+      `Unable to build interpolator: at least two VE values need ${MIN_LAPS_PER_VE_POINT} or more laps each. ` +
       `Check the browser console for diagnostic details.`
     );
     return;
@@ -906,6 +990,8 @@ function clearTeamInterpolator() {
   state.currentInterpolator = new LinearInterpolator(HARDCODED_VE, HARDCODED_LAPTIME);
   state.interpolatorMode = 'hardcoded';
   state.teamInfo = null;
+  elements.raceTrackDropdown.querySelector('option[data-cached-interpolator]')?.remove();
+  elements.raceTrackDropdown.value = '';
   
   updateModeIndicator();
   updateInterpolatorButtonVisibility();
@@ -917,6 +1003,7 @@ function clearTeamInterpolator() {
 function clearAllData() {
   state.xmlData = [];
   state.selectedTrack = null;
+  state.selectedCarType = null;
   state.selectedDrivers = [];
   state.currentInterpolator = new LinearInterpolator(HARDCODED_VE, HARDCODED_LAPTIME);
   state.interpolatorMode = 'hardcoded';
@@ -925,6 +1012,8 @@ function clearAllData() {
   elements.xmlFileInput.value = '';
   elements.trackDropdown.innerHTML = '<option>No data loaded</option>';
   elements.trackDropdown.disabled = true;
+  elements.carTypeDropdown.innerHTML = '<option>No car types available</option>';
+  elements.carTypeDropdown.disabled = true;
   elements.driverSelect.innerHTML = '<option>No drivers available</option>';
   elements.driverSelect.disabled = true;
   elements.selectedDriversList.innerHTML = '<p style="margin: 0; color: var(--text-muted);">No drivers selected</p>';
@@ -1033,6 +1122,7 @@ function saveToLocalStorage() {
       drivers: state.teamInfo.drivers,
       ve_array: state.teamInfo.aggregatedData.map(d => d.ve_used),
       laptime_array: state.teamInfo.aggregatedData.map(d => d.mean_laptime),
+      count_array: state.teamInfo.aggregatedData.map(d => d.count),
       timestamp: new Date().toISOString(),
     };
     localStorage.setItem('lmu_team_interpolator', JSON.stringify(data));
@@ -1045,22 +1135,37 @@ function loadFromLocalStorage() {
     if (!stored) return;
 
     const data = JSON.parse(stored);
-    if (data.mode !== 'team-data' || !data.ve_array || !data.laptime_array) {
+    if (data.mode !== 'team-data' || !data.ve_array || !data.laptime_array || !data.count_array) {
+      localStorage.removeItem('lmu_team_interpolator');
       return;
     }
 
-    const interp = new LinearInterpolator(data.ve_array, data.laptime_array);
+    const reliablePoints = data.ve_array
+      .map((ve, i) => ({ ve_used: ve, mean_laptime: data.laptime_array[i], count: data.count_array[i] }))
+      .filter(point => point.count >= MIN_LAPS_PER_VE_POINT);
+    if (reliablePoints.length < 2) {
+      localStorage.removeItem('lmu_team_interpolator');
+      return;
+    }
+
+    const interp = createInterpolatorFromData(reliablePoints);
     state.currentInterpolator = interp;
     state.interpolatorMode = 'team-data';
     state.teamInfo = {
       track: data.track,
       drivers: data.drivers,
-      lapCount: 0,
-      aggregatedData: data.ve_array.map((ve, i) => ({
-        ve_used: ve,
-        mean_laptime: data.laptime_array[i],
-      })),
+      lapCount: reliablePoints.reduce((total, point) => total + point.count, 0),
+      aggregatedData: reliablePoints,
     };
+    state.selectedTrack = data.track || null;
+    if (data.track) {
+      const cachedOption = document.createElement('option');
+      cachedOption.value = data.track;
+      cachedOption.textContent = `Saved team data: ${data.track}`;
+      cachedOption.dataset.cachedInterpolator = 'true';
+      elements.raceTrackDropdown.appendChild(cachedOption);
+      elements.raceTrackDropdown.value = data.track;
+    }
     updateModeIndicator();
   } catch (error) {
     console.warn('Failed to load stored interpolator:', error);
@@ -1074,16 +1179,22 @@ function clearLocalStorage() {
 function validScenarioFor(stintLaps, d) {
   const maxFp = d.laps_fp;
   if (stintLaps <= maxFp) {
+    if (!isVeSupported(d.ve_full_push, d.ve_full_push)) return null;
     const lt = state.currentInterpolator ? state.currentInterpolator.interpolate(d.ve_full_push) : d.lap_time_s;
     return { label: 'Full Push', ve: d.ve_full_push, lt: lt, maxLaps: maxFp };
   }
   const table = [
-    { label: '+1 lap save', ve: d.ve_fp1, lt: state.currentInterpolator ? state.currentInterpolator.interpolate(d.ve_fp1) : d.lap_time_s * 1.01, maxLaps: d.laps_fp1 },
-    { label: '+2 laps save', ve: d.ve_fp2, lt: state.currentInterpolator ? state.currentInterpolator.interpolate(d.ve_fp2) : d.lap_time_s * 1.02, maxLaps: d.laps_fp2 },
-    { label: '+3 laps save', ve: d.ve_fp3, lt: state.currentInterpolator ? state.currentInterpolator.interpolate(d.ve_fp3) : d.lap_time_s * 1.03, maxLaps: d.laps_fp3 },
-    { label: '+4 laps save', ve: d.ve_fp4, lt: state.currentInterpolator ? state.currentInterpolator.interpolate(d.ve_fp4) : d.lap_time_s * 1.04, maxLaps: d.laps_fp4 },
+    { label: '+1 lap save', ve: d.ve_fp1, maxLaps: d.laps_fp1 },
+    { label: '+2 laps save', ve: d.ve_fp2, maxLaps: d.laps_fp2 },
+    { label: '+3 laps save', ve: d.ve_fp3, maxLaps: d.laps_fp3 },
+    { label: '+4 laps save', ve: d.ve_fp4, maxLaps: d.laps_fp4 },
   ];
-  return table.find(item => stintLaps <= item.maxLaps) || null;
+  const scenario = table.find(item => stintLaps <= item.maxLaps && isVeSupported(item.ve, d.ve_full_push));
+  if (!scenario) return null;
+  scenario.lt = state.currentInterpolator
+    ? state.currentInterpolator.interpolate(scenario.ve)
+    : d.lap_time_s * (1 + 0.01 * (scenario.maxLaps - maxFp));
+  return scenario;
 }
 
 function refuelTime(veRefill, isTyreChange, d) {
@@ -1112,6 +1223,7 @@ function evaluateStrategy(stopLaps, d) {
   }
   const remaining = d.race_time_s - elapsedDrive - totalPit;
   if (remaining <= 0) return null;
+  if (!isVeSupported(d.ve_full_push, d.ve_full_push)) return null;
   const finalLapTime = state.currentInterpolator ? state.currentInterpolator.interpolate(d.ve_full_push) : d.lap_time_s;
   const finalLaps = remaining / (finalLapTime * (1 + d.chaos_factor));
   // Final stint only needs the upper bound (can't exceed one tank); no minimum
@@ -1131,6 +1243,7 @@ function evaluateStrategy(stopLaps, d) {
 
 function computePlanA(d) {
   const lapsFp = d.laps_fp;
+  if (!isVeSupported(d.ve_full_push, d.ve_full_push)) return null;
   const lt = state.currentInterpolator ? state.currentInterpolator.interpolate(d.ve_full_push) : d.lap_time_s;
   const ve = d.ve_full_push;
   const chaos = d.chaos_factor;
@@ -1531,6 +1644,7 @@ function attachEventHandlers() {
   // Track dropdown handlers
   elements.trackDropdown.addEventListener('change', handleTrackChange);
   elements.raceTrackDropdown.addEventListener('change', handleRaceTrackChange);
+  elements.carTypeDropdown.addEventListener('change', handleCarTypeChange);
   
   // Driver select handler
   elements.driverSelect.addEventListener('change', handleDriverSelection);
