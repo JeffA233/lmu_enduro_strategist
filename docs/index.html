@@ -414,7 +414,8 @@
     var d = params;
     var rng = new SeededRNG(d.random_seed);
     var minStint = Math.floor((1 / d.ve_full_push) * 0.8);
-    var hardCeil = Math.floor(d.race_time_s / d.lap_time_s);
+    var fullPushLapTime = globalInterpolator ? globalInterpolator.interpolate(d.ve_full_push) : d.lap_time_s;
+    var hardCeil = Math.floor(d.race_time_s / fullPushLapTime);
     var planA = computePlanA(d);
     if (!planA) {
       self.postMessage({ type: 'error', msg: 'Could not compute Plan A with the current parameters.' });
@@ -428,9 +429,30 @@
     var CROSSOVER_RATE = 0.7;
     var MUTATION_RATE = 0.4;
 
+    function makeBalancedIndividual(nStops, randomize) {
+      var result = [];
+      var previousStop = 0;
+      var jitter = randomize ? Math.max(1, Math.floor(minStint / 4)) : 0;
+      var stopOffset = randomize ? rng.randint(-jitter, jitter) : 0;
+      var targetTotalLaps = planA.total_laps + (randomize ? rng.randint(-jitter, jitter) : 0);
+      for (var i = 0; i < nStops; i += 1) {
+        var minStop = previousStop + minStint;
+        var maxStop = hardCeil - minStint * (nStops - i);
+        if (maxStop < minStop) {
+          return null;
+        }
+        var targetStop = Math.round(targetTotalLaps * (i + 1) / (nStops + 1));
+        var stop = targetStop + stopOffset;
+        stop = Math.max(minStop, Math.min(maxStop, stop));
+        result.push(stop);
+        previousStop = stop;
+      }
+      return result;
+    }
+
     function makeIndividual() {
-      var n = rng.randint(1, planA.n_stops);
-      return sampleStopLaps(rng, n, minStint, hardCeil - minStint, minStint);
+      var n = rng.randint(Math.max(1, planA.n_stops - 2), planA.n_stops);
+      return makeBalancedIndividual(n, true);
     }
 
     function crossover(p1, p2) {
@@ -489,7 +511,15 @@
     self.postMessage({ type: 'log', msg: 'Initializing Plan B population (' + POP_SIZE + ' individuals)...' });
     var population = [];
     var populationAttempts = 0;
-    var maxAttempts = POP_SIZE * 1000;
+    var maxAttempts = POP_SIZE * 50;
+    var planABaseline = evaluateStrategy(planA.stop_laps, d);
+    if (planABaseline) {
+      population.push(planA.stop_laps.slice());
+    }
+    var balancedIndividual = makeBalancedIndividual(planA.n_stops, false);
+    if (balancedIndividual && evaluateStrategy(balancedIndividual, d) !== null) {
+      population.push(balancedIndividual);
+    }
     while (population.length < POP_SIZE && populationAttempts < maxAttempts) {
       var individual = makeIndividual();
       if (individual && evaluateStrategy(individual, d) !== null) {
@@ -498,63 +528,63 @@
       populationAttempts += 1;
     }
     
+    var planB = null;
     if (population.length === 0) {
-      self.postMessage({ type: 'error', msg: 'Plan B population initialization failed: 0 valid individuals found after ' + maxAttempts + ' attempts. The parameters may be too restrictive or the interpolator may have edge cases. Try adjusting VE values, stint counts, or fuel margins.' });
-      return;
-    }
-    
-    if (population.length < POP_SIZE) {
-      self.postMessage({ type: 'log', msg: 'Plan B population initialized with ' + population.length + ' valid individuals in ' + populationAttempts + ' attempts. Padding to ' + POP_SIZE + ' via duplication.' });
-      while (population.length < POP_SIZE) {
-        population.push(population[rng.randrange(population.length)].slice());
+      self.postMessage({ type: 'log', msg: 'Plan B is not feasible with the current parameters (0 valid individuals found after ' + maxAttempts + ' attempts).' });
+    } else {
+      if (population.length < POP_SIZE) {
+        self.postMessage({ type: 'log', msg: 'Plan B population initialized with ' + population.length + ' valid individuals in ' + populationAttempts + ' attempts. Padding to ' + POP_SIZE + ' via duplication.' });
+        while (population.length < POP_SIZE) {
+          population.push(population[rng.randrange(population.length)].slice());
+        }
       }
-    }
 
-    var bestResult = null;
-    self.postMessage({ type: 'log', msg: 'Starting GA for Plan B with ' + POP_SIZE + ' individuals and ' + N_GEN + ' generations.' });
-    for (var gen = 0; gen < N_GEN; gen += 1) {
-      var popFit = population.map(function (ind) {
-        return [ind, evaluateStrategy(ind, d)];
-      });
-      var validSet = popFit.filter(function (entry) { return entry[1] !== null; });
-      if (validSet.length) {
-        var genBest = validSet.reduce(function (a, b) {
-          return b[1].total_laps > a[1].total_laps ? b : a;
-        })[1];
-        if (!bestResult || genBest.total_laps > bestResult.total_laps) {
-          bestResult = genBest;
+      var bestResult = null;
+      self.postMessage({ type: 'log', msg: 'Starting GA for Plan B with ' + POP_SIZE + ' individuals and ' + N_GEN + ' generations.' });
+      for (var gen = 0; gen < N_GEN; gen += 1) {
+        var popFit = population.map(function (ind) {
+          return [ind, evaluateStrategy(ind, d)];
+        });
+        var validSet = popFit.filter(function (entry) { return entry[1] !== null; });
+        if (validSet.length) {
+          var genBest = validSet.reduce(function (a, b) {
+            return b[1].total_laps > a[1].total_laps ? b : a;
+          })[1];
+          if (!bestResult || genBest.total_laps > bestResult.total_laps) {
+            bestResult = genBest;
+          }
         }
-      }
-      if (gen % Math.max(1, Math.floor(N_GEN / 10)) === 0) {
-        self.postMessage({ type: 'progress', planLabel: 'B', gen: gen + 1, total: N_GEN, best: bestResult ? bestResult.total_laps.toFixed(2) : '—' });
-      }
-      var nextPop = [];
-      if (validSet.length) {
-        validSet.sort(function (a, b) { return b[1].total_laps - a[1].total_laps; });
-        var eliteCount = Math.min(ELITE_N, validSet.length);
-        for (var e = 0; e < eliteCount; e += 1) {
-          nextPop.push(validSet[e][0].slice());
+        if (gen % Math.max(1, Math.floor(N_GEN / 10)) === 0) {
+          self.postMessage({ type: 'progress', planLabel: 'B', gen: gen + 1, total: N_GEN, best: bestResult ? bestResult.total_laps.toFixed(2) : '—' });
         }
-      }
-      while (nextPop.length < POP_SIZE) {
-        var p1 = tournament(popFit);
-        var child = p1 ? p1.slice() : [];
-        if (rng.random() < CROSSOVER_RATE) {
-          var p2 = tournament(popFit);
-          child = crossover(p1, p2);
+        var nextPop = [];
+        if (validSet.length) {
+          validSet.sort(function (a, b) { return b[1].total_laps - a[1].total_laps; });
+          var eliteCount = Math.min(ELITE_N, validSet.length);
+          for (var e = 0; e < eliteCount; e += 1) {
+            nextPop.push(validSet[e][0].slice());
+          }
         }
-        if (rng.random() < MUTATION_RATE) {
-          child = mutate(child);
+        while (nextPop.length < POP_SIZE) {
+          var p1 = tournament(popFit);
+          var child = p1 ? p1.slice() : [];
+          if (rng.random() < CROSSOVER_RATE) {
+            var p2 = tournament(popFit);
+            child = crossover(p1, p2);
+          }
+          if (rng.random() < MUTATION_RATE) {
+            child = mutate(child);
+          }
+          nextPop.push(child);
         }
-        nextPop.push(child);
+        population = nextPop;
       }
-      population = nextPop;
-    }
-    self.postMessage({ type: 'log', msg: 'GA complete for Plan B.' });
+      self.postMessage({ type: 'log', msg: 'GA complete for Plan B.' });
 
-    var planB = bestResult;
-    if (!planB) {
-      self.postMessage({ type: 'log', msg: 'No valid Plan B found.' });
+      planB = bestResult;
+      if (!planB) {
+        self.postMessage({ type: 'log', msg: 'No valid Plan B found.' });
+      }
     }
 
     var targetC = planA.n_stops - 1;
@@ -562,7 +592,7 @@
     if (targetC >= 1) {
       self.postMessage({ type: 'log', msg: 'Starting GA for Plan C with exactly ' + targetC + ' stops.' });
       function makeIndividualC() {
-        return sampleStopLaps(rng, targetC, minStint, hardCeil - minStint, minStint);
+        return makeBalancedIndividual(targetC, true);
       }
       function crossoverC(p1, p2) {
         var combined = Array.from(new Set(p1.concat(p2))).sort(function (a, b) { return a - b; });
@@ -611,6 +641,10 @@
       var maxAttemptsPhase2 = 50000;
 
       // Phase 1: Initial attempt budget
+      var balancedIndividualC = makeBalancedIndividual(targetC, false);
+      if (balancedIndividualC && evaluateStrategy(balancedIndividualC, d) !== null) {
+        populationC.push(balancedIndividualC);
+      }
       while (populationC.length < POP_SIZE && attempts < maxAttemptsPhase1) {
         var candidate = makeIndividualC();
         if (candidate && evaluateStrategy(candidate, d) !== null) {

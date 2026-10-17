@@ -24,5 +24,6 @@ Currently, tire wear is ignored for simplicity, but the goal is to add that as a
     - Plan B: Same number of stops as Plan A, but with fuel save to potentially minimize pit losses
     - Plan C: One stop less than Plan A.
     - Debug logs can be found in the Strat Solver panel.
+    - If a plan is infeasible with the selected parameters, it is omitted while other available plans are still returned.
     - If Plan C doesn't compute, that usually means the solver cannot find a reasonable fuel save strat to hit one less stop.
     - Note that strategies don't have to be run in the exact same order as generated, it's only the best in terms of overall time.
