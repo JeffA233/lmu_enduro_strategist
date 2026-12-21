@@ -9,7 +9,7 @@ Currently, tire wear is ignored for simplicity, but the goal is to add that as a
 1. Visit nitin95.github.io/lmu_enduro_strategist
 2. For hardcoded (no XML data) mode:
     - Enter race parameters in the box with the same name.
-    - Hit Calculate to get VE usage/laptime in the VE & Fuel panel, and a grid of how many stints to expect under the Stint Grid panel
+    - Hit Calculate to get VE usage/laptime in the VE & Fuel panel.
     - If everything looks good, hit Run GA Solver to generate plans A, B and C.
 3. For data-driven (with XML data) mode:
     - Go to the Data & Team panel, and import XML data using Browse..

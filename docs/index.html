@@ -20,7 +20,7 @@
     <header class="hero-card glass-card">
       <div>
         <h1>LMU Endurance Strategy Calculator</h1>
-        <p class="eyebrow">v0.2.5</p>
+        <p class="eyebrow">v0.3</p>
         <p class="eyebrow">By Nitin Murthy, 2026</p>
         <p class="eyebrow_warning"> Note: Still in Early Access; Strategies are guidelines, not set in stone.</p>
       </div>
@@ -29,24 +29,12 @@
     <section class="bento-grid">
       <article class="glass-card inputs-card">
         <h2>Race Parameters</h2>
-        <div style="margin-bottom: 16px;">
-          <label style="display: flex; align-items: center; color: var(--text-muted); gap: 8px;">
-            <span>Track</span>
-            <select id="raceTrackDropdown" style="flex: 1; min-width: 0; border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; background: rgba(255,255,255,0.05); color: var(--text); padding: 10px 12px; font-size: 0.95rem;">
-              <option value="">Hardcoded (no data)</option>
-            </select>
-          </label>
-        </div>
         <div class="field-grid" id="inputGrid"></div>
-        <div class="action-group action-group-team" id="actionGroupTeam" style="display: none;">
-          <button id="calculateButtonTeam" class="btn btn-primary">Calculate (click first)</button>
-          <button id="solverButtonTeam" class="btn btn-primary">Run GA Solver (Team)</button>
-          <button id="resetButtonTeam" class="btn btn-secondary">Reset Defaults</button>
-        </div>
-        <div class="progress-shell" id="progressShellTeam" style="display: none;">
-          <div class="progress-label"><span id="progressLabelTeam">Idle</span></div>
-          <div class="progress-bar"><div id="progressFillTeam"></div></div>
-        </div>
+        <p class="usage-mode-hint" id="usageModeHint" hidden>Fuel Only uses a generic pace curve and the configured fuel tank size.</p>
+        <details class="advanced-settings">
+          <summary>Advanced settings</summary>
+          <div class="field-grid" id="advancedInputGrid"></div>
+        </details>
       </article>
 
       <aside class="glass-card actions-card" id="actionsCard">
@@ -66,8 +54,7 @@
         </div>
         <h2>Actions</h2>
         <div class="action-group">
-          <button id="calculateButton" class="btn btn-primary">Calculate (click first)</button>
-          <button id="solverButton" class="btn btn-primary">Run GA Solver</button>
+          <button id="solverButton" class="btn btn-primary">Run Strat Solver</button>
           <button id="resetButton" class="btn btn-secondary">Reset Defaults</button>
         </div>
         <div class="progress-shell">
@@ -78,82 +65,27 @@
     </section>
 
     <nav class="tabs" aria-label="Calculator tabs">
-      <button class="tab-button active" data-panel="vePanel">VE &amp; Fuel</button>
-      <button class="tab-button" data-panel="gridPanel">Stint Grid</button>
-      <button class="tab-button" data-panel="solverPanel">Strat Solver</button>
-      <button class="tab-button" data-panel="comparisonPanel">Strategy Comparison</button>
-      <button class="tab-button" data-panel="dataPanel">Data &amp; Team</button>
+      <button class="tab-button active" id="usageTabButton" data-panel="vePanel">VE &amp; Fuel</button>
+      <button class="tab-button" data-panel="solverPanel">Solver Debug</button>
+      <button class="tab-button" data-panel="comparisonPanel">Computed Strategy</button>
+      <button id="openStrategyCreator" class="btn btn-primary">Open Strategy Editor</button>
     </nav>
 
     <section class="tab-panels">
-      <article class="tab-panel" id="dataPanel">
-        <div class="glass-card" style="padding: 24px;">
-          <h3>XML Session Upload</h3>
-          <div style="margin-bottom: 20px;">
-            <input type="file" id="xmlFileInput" multiple accept=".xml" style="margin-bottom: 12px; display: block;" />
-            <p id="dataStatusLabel" style="color: var(--text-muted); font-size: 0.95rem; margin: 0;">No data loaded</p>
-          </div>
-          <div style="display: flex; gap: 12px; margin-bottom: 20px;">
-            <button id="buildInterpolatorBtn" class="btn btn-secondary" disabled>Build Team Interpolator</button>
-            <button id="clearInterpolatorBtn" class="btn btn-ghost">Clear Interpolator</button>
-            <button id="runGASolverTeamBtn" class="btn btn-primary" style="display: none;">Run GA Solver</button>
-            <button id="clearAllDataBtn" class="btn btn-ghost">Clear All Data</button>
-          </div>
-
-          <div id="modeIndicator" style="padding: 12px; background: rgba(255,255,255,0.04); border-radius: 8px; margin-bottom: 20px; font-size: 0.95rem;">
-            📊 Using: Hardcoded defaults
-          </div>
-
-          <div id="progressShellTeamData" style="display: none; margin-bottom: 20px;">
-            <div class="progress-label"><span id="progressLabelTeamData">Idle</span></div>
-            <div class="progress-bar"><div id="progressFillTeamData"></div></div>
-          </div>
-
-          <div style="border-top: 1px solid rgba(255,255,255,0.12); padding-top: 20px;">
-            <h3>Team Builder</h3>
-            <div style="margin-bottom: 16px;">
-              <label style="display: block; margin-bottom: 8px; color: var(--text-muted); font-size: 0.95rem;">Track</label>
-              <select id="trackDropdown" style="width: 100%; padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: var(--text); font-size: 0.95rem;" disabled>
-                <option>No data loaded</option>
-              </select>
-            </div>
-            <div style="margin-bottom: 16px;">
-              <label style="display: block; margin-bottom: 8px; color: var(--text-muted); font-size: 0.95rem;">Car type</label>
-              <select id="carTypeDropdown" style="width: 100%; padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: var(--text); font-size: 0.95rem;" disabled>
-                <option>No car types available</option>
-              </select>
-            </div>
-            <div style="margin-bottom: 16px;">
-              <label style="display: block; margin-bottom: 8px; color: var(--text-muted); font-size: 0.95rem;">Drivers (select up to 6)</label>
-              <select id="driverSelect" multiple style="width: 100%; padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: var(--text); font-size: 0.95rem; height: 120px;" disabled>
-                <option>No drivers available</option>
-              </select>
-              <p style="color: var(--text-muted); font-size: 0.85rem; margin: 8px 0 0 0;">Ctrl/Cmd+click to select multiple</p>
-            </div>
-            <div id="selectedDriversList" style="padding: 12px; background: rgba(255,255,255,0.04); border-radius: 8px; font-size: 0.9rem;">
-              <p style="margin: 0; color: var(--text-muted);">No drivers selected</p>
-            </div>
-            <div id="driverCarInfo" style="padding: 12px; background: rgba(255,255,255,0.04); border-radius: 8px; font-size: 0.9rem; margin-top: 12px;"></div>
-          </div>
-        </div>
-      </article>
-
       <article class="tab-panel active" id="vePanel">
+        <div class="lap-save-toolbar glass-card">
+          <label for="lapSaveLimit">Lap saving considered by solver</label>
+          <select id="lapSaveLimit" aria-label="Maximum laps of saving considered by solver">
+            <option value="1">1 lap</option>
+            <option value="2">2 laps</option>
+            <option value="3">3 laps</option>
+            <option value="4" selected>4 laps</option>
+          </select>
+        </div>
         <div class="table-shell">
           <table id="veTable">
             <thead>
-              <tr><th>Mode</th><th>VE</th><th>Laps</th><th>Lap Time</th><th>Fuel %</th></tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </article>
-
-      <article class="tab-panel" id="gridPanel">
-        <div class="table-shell">
-          <table id="gridTable">
-            <thead>
-              <tr><th>Scenario</th><th>Laps</th><th data-ve-mode="fp">Full Push</th><th data-ve-mode="fp1">FP+1</th><th data-ve-mode="fp2">FP+2</th><th data-ve-mode="fp3">FP+3</th><th data-ve-mode="fp4">FP+4</th></tr>
+              <tr><th>Mode</th><th data-usage-label>VE/lap</th><th>Laps</th><th>Lap Time</th><th data-fuel-column>Fuel (L/lap)</th></tr>
             </thead>
             <tbody></tbody>
           </table>
@@ -169,7 +101,7 @@
           <div class="table-shell glass-card">
             <table id="solverTable">
               <thead>
-                <tr><th>Plan</th><th>Stops</th><th>Total Laps</th><th>Pit Time</th><th>Final Fuel</th></tr>
+                <tr><th>Plan</th><th>Stops</th><th>Total Laps</th><th>Pit Time</th><th>Final Fuel (L)</th></tr>
               </thead>
               <tbody></tbody>
             </table>
@@ -178,6 +110,17 @@
       </article>
 
       <article class="tab-panel" id="comparisonPanel">
+        <div class="computed-strategy-toolbar glass-card">
+          <div>
+            <h2>Computed Strategies</h2>
+            <p id="computedStrategyStatus" class="muted-copy">Run the solver to generate strategies.</p>
+          </div>
+          <div class="computed-strategy-options" aria-label="Available computed strategies">
+            <button class="btn btn-secondary" data-computed-plan="planA" disabled>Plan A</button>
+            <button class="btn btn-secondary" data-computed-plan="planB" disabled>Plan B</button>
+            <button class="btn btn-secondary" data-computed-plan="planC" disabled>Plan C</button>
+          </div>
+        </div>
         <div class="table-shell glass-card">
           <table id="comparisonTable">
             <thead>
@@ -190,6 +133,7 @@
           <canvas id="ganttCanvas" width="1200" height="320"></canvas>
         </div>
       </article>
+
     </section>
   </div>
 
@@ -224,76 +168,44 @@
     return copy.slice(0, k);
   };
 
-  // Linear Interpolator for data-driven lap times
-  function LinearInterpolator(xArray, yArray) {
-    this.x = xArray.slice().sort(function (a, b) { return a - b; });
-    var indices = xArray.map(function (val, idx) { return [val, idx]; }).sort(function (a, b) { return a[0] - b[0]; }).map(function (x) { return x[1]; });
-    this.y = indices.map(function (i) { return yArray[i]; });
-  }
-  
-  LinearInterpolator.prototype.interpolate = function (x) {
-    if (x <= this.x[0]) {
-      return this.y[0];
-    }
-    if (x >= this.x[this.x.length - 1]) {
-      return this.y[this.y.length - 1];
-    }
-    var i = 0;
-    while (i < this.x.length - 1 && this.x[i + 1] < x) {
-      i++;
-    }
-    var x0 = this.x[i];
-    var x1 = this.x[i + 1];
-    var y0 = this.y[i];
-    var y1 = this.y[i + 1];
-    return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
-  };
-
-  LinearInterpolator.prototype.supports = function (ve) {
-    var roundedVe = Math.round(ve * 10000) / 10000;
-    return roundedVe >= this.x[0] && roundedVe <= this.x[this.x.length - 1];
-  };
-
-  // Global interpolator variable for the worker
-  var globalInterpolator = null;
-  var MAX_VE_LAPTIME_SLOWDOWN = 0.10;
-
   function isVeSupported(ve, fullPushVe) {
-    if (!globalInterpolator) return true;
-    if (!globalInterpolator.supports(ve) || !globalInterpolator.supports(fullPushVe)) return false;
-    var fullPushLapTime = globalInterpolator.interpolate(fullPushVe);
-    return globalInterpolator.interpolate(ve) <= fullPushLapTime * (1 + MAX_VE_LAPTIME_SLOWDOWN);
+    return true;
+  }
+
+  function lapTimeForSavedLaps(d, lapsSaved) {
+    var editedLapTime = d.ve_lap_times && d.ve_lap_times[lapsSaved];
+    if (Number.isFinite(editedLapTime) && editedLapTime > 0) return editedLapTime;
+    return d.lap_time_s * (1 + 0.005 * lapsSaved);
   }
 
   function validScenarioFor(stintLaps, d) {
     var maxFp = d.laps_fp;
     if (stintLaps <= maxFp) {
-      if (!isVeSupported(d.ve_full_push, d.ve_full_push)) return null;
-      var fpLt = globalInterpolator ? globalInterpolator.interpolate(d.ve_full_push) : d.lap_time_s;
-      return { label: 'Full Push', ve: d.ve_full_push, lt: fpLt, maxLaps: maxFp };
+      if (!isVeSupported(d.pace_value_full_push, d.pace_value_full_push)) return null;
+      var fpLt = lapTimeForSavedLaps(d, 0);
+      return { label: 'Full Push', paceValue: d.pace_value_full_push, fuel_l_per_lap: d.fuel_l_per_lap, lt: fpLt, maxLaps: maxFp };
     }
     var scenarios = [
-      { label: '+1 lap save', ve: d.ve_fp1, maxLaps: d.laps_fp1 },
-      { label: '+2 laps save', ve: d.ve_fp2, maxLaps: d.laps_fp2 },
-      { label: '+3 laps save', ve: d.ve_fp3, maxLaps: d.laps_fp3 },
-      { label: '+4 laps save', ve: d.ve_fp4, maxLaps: d.laps_fp4 }
+      { label: '+1 lap save', paceValue: d.pace_value_fp1, fuel_l_per_lap: d.fuel_fp1, maxLaps: d.laps_fp1 },
+      { label: '+2 laps save', paceValue: d.pace_value_fp2, fuel_l_per_lap: d.fuel_fp2, maxLaps: d.laps_fp2 },
+      { label: '+3 laps save', paceValue: d.pace_value_fp3, fuel_l_per_lap: d.fuel_fp3, maxLaps: d.laps_fp3 },
+      { label: '+4 laps save', paceValue: d.pace_value_fp4, fuel_l_per_lap: d.fuel_fp4, maxLaps: d.laps_fp4 }
     ];
     for (var i = 0; i < scenarios.length; i += 1) {
-      if (stintLaps <= scenarios[i].maxLaps && isVeSupported(scenarios[i].ve, d.ve_full_push)) {
-        scenarios[i].lt = globalInterpolator
-          ? globalInterpolator.interpolate(scenarios[i].ve)
-          : d.lap_time_s * (1 + 0.01 * (scenarios[i].maxLaps - maxFp));
+      var lapsSaved = i + 1;
+      if (lapsSaved <= d.max_lap_save && stintLaps <= scenarios[i].maxLaps && isVeSupported(scenarios[i].paceValue, d.pace_value_full_push)) {
+        scenarios[i].lt = lapTimeForSavedLaps(d, scenarios[i].maxLaps - maxFp);
         return scenarios[i];
       }
     }
     return null;
   }
 
-  function refuelTime(veRefill, isTyreChange, d) {
+  function refuelTime(fuelAddedL, isTyreChange, d) {
     if (isTyreChange) {
-      return veRefill * 0.4 + 22.0 + d.DT_TIME;
+      return fuelAddedL * 0.4 + 22.0 + d.DT_TIME;
     }
-    return veRefill * 0.4 + d.DT_TIME;
+    return fuelAddedL * 0.4 + d.DT_TIME;
   }
 
   function evaluateStrategy(stopLaps, d) {
@@ -310,30 +222,31 @@
       if (!scenario) {
         return null;
       }
-      if (stintLaps < (1 / d.ve_full_push) * 0.7 || stintLaps * scenario.ve > 1.02) {
+      if (stintLaps < (d.tank_capacity_l / d.fuel_l_per_lap) * 0.7 || stintLaps * scenario.fuel_l_per_lap > d.stint_fuel_limit_l) {
         return null;
       }
-      var fuelL = stintLaps * scenario.ve * 100;
+      var fuelL = stintLaps * scenario.fuel_l_per_lap;
       totalPit += refuelTime(fuelL, isTyreChange, d);
       elapsedDrive += stintLaps * scenario.lt * (1 + d.chaos_factor);
       prev = stop;
     }
-    var remaining = d.race_time_s - elapsedDrive - totalPit;
+    if (!isVeSupported(d.pace_value_full_push, d.pace_value_full_push)) {
+      return null;
+    }
+    var finalLapTime = lapTimeForSavedLaps(d, 0);
+    var targetTime = d.race_time_s + finalLapTime * (1 + d.chaos_factor);
+    var remaining = targetTime - elapsedDrive - totalPit;
     if (remaining <= 0) {
       return null;
     }
-    if (!isVeSupported(d.ve_full_push, d.ve_full_push)) {
-      return null;
-    }
-    var finalLapTime = globalInterpolator ? globalInterpolator.interpolate(d.ve_full_push) : d.lap_time_s;
     var finalLaps = remaining / (finalLapTime * (1 + d.chaos_factor));
     // Final stint only needs the upper bound (can't exceed one tank); no minimum
     // because there's no pit stop after it, so any positive length is valid.
-    if (finalLaps <= 0 || finalLaps * d.ve_full_push > 1.02) {
+    if (finalLaps <= 0 || finalLaps * d.fuel_l_per_lap > d.stint_fuel_limit_l) {
       return null;
     }
     var totalLaps = stopLaps.length ? stopLaps[stopLaps.length - 1] + finalLaps : finalLaps;
-    var finalFuelL = Math.ceil(Math.ceil(finalLaps) * d.ve_full_push * 100);
+    var finalFuelL = Math.ceil(finalLaps * d.fuel_l_per_lap);
     return {
       stop_laps: stopLaps,
       n_stops: stopLaps.length,
@@ -345,15 +258,14 @@
   }
 
   function computePlanA(d) {
-    if (!isVeSupported(d.ve_full_push, d.ve_full_push)) {
+    if (!isVeSupported(d.pace_value_full_push, d.pace_value_full_push)) {
       return null;
     }
     var lapsFp = d.laps_fp;
-    var lt = globalInterpolator ? globalInterpolator.interpolate(d.ve_full_push) : d.lap_time_s;
-    var ve = d.ve_full_push;
+    var lt = lapTimeForSavedLaps(d, 0);
     var chaos = d.chaos_factor;
-    var raceTime = d.race_time_s;
-    var fuelPerStint = lapsFp * ve * 100;
+    var targetTime = d.race_time_s + lt * (1 + chaos);
+    var fuelPerStint = lapsFp * d.fuel_l_per_lap;
     var stopLaps = [];
     var totalDrive = 0.0;
     var totalPit = 0.0;
@@ -364,7 +276,7 @@
       var isTyreChange = nTireStints > d.MAX_STINTS_PER_SET;
       var stintDrive = lapsFp * lt * (1 + chaos);
       var pit = refuelTime(fuelPerStint, isTyreChange, d);
-      if (totalDrive + stintDrive + totalPit + pit >= raceTime) {
+      if (totalDrive + stintDrive + totalPit + pit >= targetTime) {
         break;
       }
       totalDrive += stintDrive;
@@ -372,13 +284,13 @@
       currentLap += lapsFp;
       stopLaps.push(currentLap);
     }
-    var remaining = raceTime - totalDrive - totalPit;
+    var remaining = targetTime - totalDrive - totalPit;
     if (remaining <= 0) {
       return null;
     }
     var finalLaps = remaining / (lt * (1 + chaos));
     var totalLaps = currentLap + finalLaps;
-    var finalFuelL = Math.ceil(Math.ceil(finalLaps) * ve * 100);
+    var finalFuelL = Math.ceil(finalLaps * d.fuel_l_per_lap);
     return {
       stop_laps: stopLaps,
       n_stops: stopLaps.length,
@@ -413,9 +325,10 @@
   function runSolver(params) {
     var d = params;
     var rng = new SeededRNG(d.random_seed);
-    var minStint = Math.floor((1 / d.ve_full_push) * 0.8);
-    var fullPushLapTime = globalInterpolator ? globalInterpolator.interpolate(d.ve_full_push) : d.lap_time_s;
-    var hardCeil = Math.floor(d.race_time_s / fullPushLapTime);
+    var minStint = Math.floor((d.tank_capacity_l / d.fuel_l_per_lap) * 0.8);
+    var fullPushLapTime = lapTimeForSavedLaps(d, 0);
+    var targetTime = d.race_time_s + fullPushLapTime * (1 + d.chaos_factor);
+    var hardCeil = Math.floor(targetTime / (fullPushLapTime * (1 + d.chaos_factor)));
     var planA = computePlanA(d);
     if (!planA) {
       self.postMessage({ type: 'error', msg: 'Could not compute Plan A with the current parameters.' });
@@ -726,16 +639,6 @@
   self.addEventListener('message', function (event) {
     if (event.data && event.data.type === 'run') {
       self.postMessage({ type: 'log', msg: 'Worker thread received start request.' });
-      
-      // Initialize interpolator if data-driven lap times are provided
-      if (event.data.ve_array && event.data.laptime_array && event.data.ve_array.length >= 2) {
-        try {
-          globalInterpolator = new LinearInterpolator(event.data.ve_array, event.data.laptime_array);
-          self.postMessage({ type: 'log', msg: 'Using data-driven lap time interpolator with ' + event.data.ve_array.length + ' points.' });
-        } catch (e) {
-          self.postMessage({ type: 'log', msg: 'Failed to initialize interpolator: ' + e.message });
-        }
-      }
       
       runSolver(event.data.payload);
     }
