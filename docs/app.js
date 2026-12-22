@@ -1989,7 +1989,7 @@ async function openReadmeModal() {
 
   const content = overlay.querySelector('.readme-content');
   try {
-    const response = await fetch('../README.md', { cache: 'no-store' });
+    const response = await fetch('https://raw.githubusercontent.com/nitin95/lmu_enduro_strategist/main/README.md', { cache: 'no-store' });
     if (!response.ok) throw new Error(`Request failed (${response.status})`);
     const markdown = await response.text();
     content.replaceChildren();
@@ -2008,7 +2008,10 @@ function debounce(fn, delay) {
 }
 
 function attachEventHandlers() {
-  elements.openReadme.addEventListener('click', openReadmeModal);
+  elements.openReadme.addEventListener('click', event => {
+    event.preventDefault();
+    openReadmeModal();
+  });
   document.querySelectorAll('.tab-button').forEach(button => {
     button.addEventListener('click', () => switchTab(button.dataset.panel));
   });
