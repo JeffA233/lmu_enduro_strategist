@@ -1,29 +1,16 @@
 # lmu_enduro_strategist
-Strategy optimizer for endurance races (>1h) on Le Mans Ultimate
-You can enter race parameters manually in the parameters box, or import result XML files from practice/race sessions to get a realistic(ish) estimate of VE usage and laptime.
-
-Currently, tire wear is ignored for simplicity, but the goal is to add that as a parameter for predicting lap times Soon(tm)
+Strategy optimizer for endurance races in Le Mans Ultimate. Open the calculator at [nitin95.github.io/lmu_enduro_strategist](https://nitin95.github.io/lmu_enduro_strategist).
 
 ## How to use
 
-1. Visit nitin95.github.io/lmu_enduro_strategist
-2. For hardcoded (no XML data) mode:
-    - Enter race parameters in the box with the same name.
-    - Hit Calculate to get VE usage/laptime in the VE & Fuel panel.
-    - If everything looks good, hit Run GA Solver to generate plans A, B and C.
-3. For data-driven (with XML data) mode:
-    - Go to the Data & Team panel, and import XML data using Browse..
-        (note: You can upload multiple XMLs. Each one adds up on top of the other.)
-    - The website will automatically detect outlier laps (in/out laps, sBinnalas etc.) and you have the option of removing or keeping them. I recommend hitting Discard Checked & Continue as these laps mess up the predictive model.
-    - Select the track from the drop-down menu
-    - Select drivers (use Ctrl-click or Cmd-click for multiple)
-    - Hit Build Team Interpolator
-    - If that runs without errors, verify race length in the Race Parameters panel and hit Run GA Solver
-4. Analyzing strategies:
-    - Plan A: Balls to the wall, no fuel save.
-    - Plan B: Same number of stops as Plan A, but with fuel save to potentially minimize pit losses
-    - Plan C: One stop less than Plan A.
-    - Debug logs can be found in the Strat Solver panel.
-    - If a plan is infeasible with the selected parameters, it is omitted while other available plans are still returned.
-    - If Plan C doesn't compute, that usually means the solver cannot find a reasonable fuel save strat to hit one less stop.
-    - Note that strategies don't have to be run in the exact same order as generated, it's only the best in terms of overall time.
+1. **Enter race details in Race Parameters.** Set the event duration, lap time, usage mode, and the fuel/VE values that match your car and race.
+2. **Enter clean lap times in VE & Fuel.** For each usage row you plan to use, enter a representative clean lap time: Full Push and the available +1 to +4 lap-save rows. Avoid laps affected by traffic, mistakes, or incidents. The solver requires a valid positive lap time for each row you edit.
+3. **Run the solver and review the results.** Select **Run Strat Solver**. Available plans appear under Computed Strategy; a plan that cannot be computed is omitted. Plan A is the full-push benchmark, Plan B searches for a fuel-saving plan with the same stop count, and Plan C searches for a plan with one fewer stop. Check Solver Debug for progress and diagnostic logs.
+4. **Open your preferred plan in Strategy Editor.** Select its Plan button under Computed Strategies, then choose **Open Strategy Editor**. Review and adjust stint lengths, usage targets, fuel targets, and tire changes as needed.
+5. **Check feasibility before exporting.** The editor should report **Fuel and timing targets are feasible.** Resolve any displayed fuel or timing errors, and make sure there is no event-coverage warning; the strategy needs to cover the event duration plus the final lap. Check that each stint has a positive whole-number lap count and that its fuel target fits within the available tank capacity. 
+
+    **VERY IMPORTANT:** Ensure tire swaps are correctly configured, as the planner doesn't do a very good job with allocating tires properly yet. 
+
+6. **Export the strategy to Markdown.** In Strategy Editor, select **Export strategy (.md)**. The downloaded Markdown file contains the race settings, usage and lap-time data, stints, and pit stops.
+
+Strategies are estimates and guidelines, not guaranteed race outcomes. Validate the plan against your conditions in-game; tire wear is not currently modeled.
