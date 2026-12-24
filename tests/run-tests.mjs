@@ -269,6 +269,19 @@ test('pit segments expose pit_lap (regression: "Lap undefined" in modal)', () =>
   strictEqualish(pits[0].pit_lap, 50, 'first pit_lap');
   strictEqualish(pits[1].pit_lap, 100, 'second pit_lap');
 });
+test('pit fuel_added_l matches the preceding stint fuel_used_l (regression: tooltip misalignment)', () => {
+  // The tank is refilled to full at every stop, so "Fuel added" in the gantt
+  // tooltip must equal the fuel burned during the stint that just ended.
+  const d = withDerived(makeData());
+  const segs = gantt.computeStintSegments(makeResult([50, 100], 25), d);
+  let lastDrive = null;
+  for (const seg of segs) {
+    if (seg.type === 'drive') lastDrive = seg;
+    else if (seg.type === 'pit' && lastDrive) {
+      assertClose(seg.fuel_added_l, lastDrive.fuel_used_l, `pit ${seg.pit_num} fuel added`);
+    }
+  }
+});
 
 // --- constants.js -----------------------------------------------------------
 group('constants.js');

@@ -13,7 +13,6 @@ export function computeStintSegments(result, d) {
   stintLapCounts.push({ start: previousStopLap, laps: result.final_laps });
 
   const segments = [];
-  let fuelPercent = 100;
   stintLapCounts.forEach((stint, index) => {
     const scenario = validScenarioFor(stint.laps, d);
     const lapTime = scenario ? scenario.lt : d.lap_time_s;
@@ -27,11 +26,14 @@ export function computeStintSegments(result, d) {
       fuel_percent: scenario ? scenario.paceValue * 100 : 0,
       label: scenario ? scenario.label : 'Unavailable',
     });
-    fuelPercent = Math.max(0, fuelPercent - fuelUsed);
     if (index < result.stop_laps.length) {
       const stopLap = result.stop_laps[index];
       const isTireChange = index + 1 > d.MAX_STINTS_PER_SET;
-      const fuelAddedL = Math.max(0, 100 - fuelPercent);
+      // The tank is refilled to full at every stop, so the fuel added equals
+      // exactly the fuel burned during the stint that just ended. (Deriving it
+      // from a "100 - fuelPercent" tally drifted out of sync with the stint's
+      // actual fuel_used_l whenever the scenario changed between stints.)
+      const fuelAddedL = fuelUsed;
       const fuelS = refuelTime(fuelAddedL, isTireChange, d);
       const tireS = isTireChange ? d.DT_TIME : 0;
       segments.push({
@@ -42,7 +44,6 @@ export function computeStintSegments(result, d) {
         fuel_percent: 0, label: isTireChange ? 'Pit + Tires' : 'Pit',
         is_tyre_change: isTireChange, fuel_s: fuelS, tire_s: tireS,
       });
-      fuelPercent = 100;
     }
   });
   return segments;
