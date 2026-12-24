@@ -29,11 +29,12 @@ export function computeStintSegments(result, d) {
     if (index < result.stop_laps.length) {
       const stopLap = result.stop_laps[index];
       const isTireChange = index + 1 > d.MAX_STINTS_PER_SET;
-      // The tank is refilled to full at every stop, so the fuel added equals
-      // exactly the fuel burned during the stint that just ended. (Deriving it
-      // from a "100 - fuelPercent" tally drifted out of sync with the stint's
-      // actual fuel_used_l whenever the scenario changed between stints.)
-      const fuelAddedL = fuelUsed;
+      // The pit stop adds the fuel required for the NEXT stint (the tank is
+      // filled to full before departing), so use the following stint's laps ×
+      // its scenario's fuel rate — not the stint that just ended.
+      const nextStint = stintLapCounts[index + 1];
+      const nextScenario = validScenarioFor(nextStint.laps, d);
+      const fuelAddedL = nextScenario ? nextStint.laps * nextScenario.fuel_l_per_lap : 0;
       const fuelS = refuelTime(fuelAddedL, isTireChange, d);
       const tireS = isTireChange ? d.DT_TIME : 0;
       segments.push({
