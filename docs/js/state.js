@@ -1,6 +1,7 @@
 import { DEFAULTS } from './constants.js';
 
 export const elements = {
+  appVersion: document.getElementById('appVersion'),
   inputGrid: document.getElementById('inputGrid'),
   advancedInputGrid: document.getElementById('advancedInputGrid'),
   solverButton: document.getElementById('solverButton'),

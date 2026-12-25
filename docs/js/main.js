@@ -7,6 +7,7 @@ import { runSolver, switchTab } from './solver.js';
 import { showComputedStrategyModal, openStrategyCreator } from './creator.js';
 import { drawGanttChart, showGanttTooltip, hideGanttTooltip } from './gantt.js';
 import { openReadmeModal } from './readme.js';
+import { APP_VERSION } from './version.js';
 
 export function attachEventHandlers() {
   elements.openReadme.addEventListener('click', event => {
@@ -56,6 +57,7 @@ export function attachEventHandlers() {
 }
 
 export function init() {
+  elements.appVersion.textContent = `v${APP_VERSION}`;
   initInputs();
   attachEventHandlers();
   calculate();

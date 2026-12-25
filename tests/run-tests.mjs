@@ -11,6 +11,7 @@
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const JS_DIR = path.resolve(__dirname, '..', 'docs', 'js');
@@ -304,6 +305,16 @@ test('elements.veTableBody resolves', () => {
 });
 test('state is an object', () => {
   assert(state && typeof state === 'object', 'state object');
+});
+
+// --- package version --------------------------------------------------------
+group('package version');
+test('generated app version matches package.json', () => {
+  const rootDir = path.resolve(__dirname, '..');
+  const packageJson = JSON.parse(readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  const versionSource = readFileSync(path.join(JS_DIR, 'version.js'), 'utf8');
+  const generatedVersion = JSON.parse(versionSource.match(/APP_VERSION\s*=\s*(.*);/)?.[1] || 'null');
+  strictEqualish(generatedVersion, packageJson.version, 'generated APP_VERSION matches package.json');
 });
 
 // ===========================================================================

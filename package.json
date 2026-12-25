@@ -5,7 +5,8 @@
   "description": "LMU Enduro Strategy Calculator — ES modules under docs/js",
   "type": "module",
   "scripts": {
-    "test": "node tests/run-tests.mjs",
-    "serve": "python -m http.server 8123 --directory docs"
+    "sync-version": "node scripts/sync-version.mjs",
+    "test": "npm run sync-version && node tests/run-tests.mjs",
+    "serve": "npm run sync-version && python -m http.server 8123 --directory docs"
   }
 }
