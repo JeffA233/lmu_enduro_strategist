@@ -1,0 +1,12 @@
+{
+  "name": "lmu_enduro_strategist",
+  "version": "0.4.0",
+  "private": true,
+  "description": "LMU Enduro Strategy Calculator — ES modules under docs/js",
+  "type": "module",
+  "scripts": {
+    "sync-version": "node scripts/sync-version.mjs",
+    "test": "npm run sync-version && node tests/run-tests.mjs",
+    "serve": "npm run sync-version && python -m http.server 8123 --directory docs"
+  }
+}

@@ -1,772 +1,11 @@
-const DEFAULTS = {
-  race_hours: 6,
-  lap_time_s: 105,
-  usage_mode: 've',
-  usage_per_lap: 3.9,
-  liters_per_ve_percent: 1.25,
-  fuel_tank_size: 100,
-  fuel_added_per_second: 0.4,
-  N_tires: 100,
-  MAX_STINTS_PER_SET: 2,
-  DT_TIME: 32,
-  chaos_factor: 0.01,
-  max_lap_save: 4,
-  // WET_RACE: false,
-  // wet_ve: 0.043,
-  n_simulations: 1000000,
-  random_seed: 42,
-};
+import { DEFAULTS } from './constants.js';
+import { state } from './state.js';
+import { formatVePercent, hoursToTimeString, decimalToLapTimeString, lapTimeStringToSeconds } from './utils.js';
+import { getInputs, setLapTimeControls, updateUsageModeFields, validateUsageInputs } from './inputs.js';
+import { calculate, calculateFallbackLapTime, validScenarioFor } from './calculations.js';
+import { computeStintSegments } from './gantt.js';
 
-const INPUT_DEFINITIONS = [
-  { label: 'Race duration (hh:mm:ss)', key: 'race_hours', type: 'text' },
-  { label: 'Lap time (s)', key: 'lap_time_s', type: 'lap-time' },
-  { label: 'Usage mode', key: 'usage_mode', type: 'toggle' },
-  { label: 'Full-push VE/lap (%)', key: 'usage_per_lap', type: 'number' },
-  { label: 'Fuel ratio (L per % VE)', key: 'liters_per_ve_percent', type: 'number', veOnly: true },
-  { label: 'Fuel tank size (L)', key: 'fuel_tank_size', type: 'number', fuelOnly: true },
-  { label: 'Tyre sets available', key: 'N_tires', type: 'number' },
-  { label: 'Max stints per tyre set', key: 'MAX_STINTS_PER_SET', type: 'number' },
-  { label: 'Drive-through penalty (s)', key: 'DT_TIME', type: 'number' },
-  { label: 'Chaos factor', key: 'chaos_factor', type: 'number', advanced: true },
-  // { label: 'Wet race', key: 'WET_RACE', type: 'checkbox' },
-  // { label: 'Wet VE/lap', key: 'wet_ve', type: 'number' },
-  { label: 'GA evaluation budget', key: 'n_simulations', type: 'number', advanced: true },
-  // { label: 'Random seed', key: 'random_seed', type: 'number' },
-];
-
-const VE_COLORS = {
-  'Full Push': '#4c72b0',
-  '+1 lap save': '#22c55e',
-  '+2 laps save': '#eab308',
-  '+3 laps save': '#f97316',
-  '+4 laps save': '#ef4444',
-};
-const elements = {
-  inputGrid: document.getElementById('inputGrid'),
-  advancedInputGrid: document.getElementById('advancedInputGrid'),
-  solverButton: document.getElementById('solverButton'),
-  resetButton: document.getElementById('resetButton'),
-  progressLabel: document.getElementById('progressLabel'),
-  progressFill: document.getElementById('progressFill'),
-  statRaceTime: document.getElementById('statRaceTime'),
-  statLaps: document.getElementById('statLaps'),
-  statVe: document.getElementById('statVe'),
-  veTableBody: document.querySelector('#veTable tbody'),
-  lapSaveLimit: document.getElementById('lapSaveLimit'),
-  solverLog: document.getElementById('solverLog'),
-  solverTableBody: document.querySelector('#solverTable tbody'),
-  comparisonTableBody: document.querySelector('#comparisonTable tbody'),
-  ganttCanvas: document.getElementById('ganttCanvas'),
-  computedStrategyStatus: document.getElementById('computedStrategyStatus'),
-  computedPlanButtons: Array.from(document.querySelectorAll('[data-computed-plan]')),
-  openStrategyCreator: document.getElementById('openStrategyCreator'),
-  openReadme: document.getElementById('openReadme'),
-};
-
-const state = {
-  inputs: {},
-  usageMode: DEFAULTS.usage_mode,
-  data: null,
-  planA: null,
-  planB: null,
-  planC: null,
-  worker: null,
-  veLapTimeOverrides: new Map(),
-  ganttSegments: [], // For hover detection on Gantt chart
-};
-
-function timeStringToHours(timeStr) {
-  // Parse "h:mm:ss" or "hh:mm:ss" format and convert to decimal hours
-  // Also accepts plain decimal number strings for backwards compatibility
-  if (!timeStr || typeof timeStr !== 'string') return NaN;
-  const trimmed = timeStr.trim();
-  if (trimmed.indexOf(':') === -1) {
-    // Plain decimal fallback
-    return parseFloat(trimmed);
-  }
-  const parts = trimmed.split(':');
-  if (parts.length < 2 || parts.length > 3) return NaN;
-  const hours = parseInt(parts[0], 10);
-  const minutes = parseInt(parts[1], 10);
-  const seconds = parts.length === 3 ? parseFloat(parts[2]) : 0;
-  if (isNaN(hours) || isNaN(minutes) || isNaN(seconds)) return NaN;
-  if (minutes < 0 || minutes > 59 || seconds < 0 || seconds >= 60) return NaN;
-  return hours + minutes / 60 + seconds / 3600;
-}
-
-function hoursToTimeString(hours) {
-  // Convert decimal hours to "h:mm:ss" format
-  if (isNaN(hours) || hours < 0) return '0:00:00';
-  const totalSeconds = Math.round(hours * 3600);
-  const h = Math.floor(totalSeconds / 3600);
-  const m = Math.floor((totalSeconds % 3600) / 60);
-  const s = totalSeconds % 60;
-  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function decimalToLapTimeString(seconds) {
-  // Convert decimal seconds to "m:ss.sss" format
-  if (isNaN(seconds) || seconds < 0) return '0:00.000';
-  const minutes = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${minutes}:${String(secs.toFixed(3)).padStart(6, '0')}`;
-}
-
-function lapTimeStringToSeconds(value) {
-  const trimmed = String(value).trim();
-  if (!trimmed) return NaN;
-  if (!trimmed.includes(':')) return Number(trimmed);
-  const parts = trimmed.split(':');
-  if (parts.length !== 2) return NaN;
-  const minutes = Number(parts[0]);
-  const seconds = Number(parts[1]);
-  if (!Number.isInteger(minutes) || minutes < 0 || !Number.isFinite(seconds) || seconds < 0 || seconds >= 60) return NaN;
-  return minutes * 60 + seconds;
-}
-
-function formatVePercent(value) {
-  return Number(value).toFixed(2);
-}
-
-function createLapTimeControls(seconds) {
-  const totalTenths = Math.round(seconds * 10);
-  const minutesValue = Math.floor(totalTenths / 600);
-  const secondsValue = Math.floor(totalTenths / 10) % 60;
-  const tenthsValue = (totalTenths % 10) / 10;
-  const container = document.createElement('div');
-  container.className = 'lap-time-inputs';
-  const controls = {};
-  [
-    { key: 'minutes', label: 'Minutes', values: Array.from({ length: 10 }, (_, index) => String(index)), selected: String(minutesValue), unit: 'min' },
-    { key: 'seconds', label: 'Seconds', values: Array.from({ length: 60 }, (_, index) => String(index)), selected: String(secondsValue), unit: 'sec' },
-    { key: 'tenths', label: 'Tenths of a second', values: Array.from({ length: 10 }, (_, index) => (index / 10).toFixed(1)), selected: tenthsValue.toFixed(1), unit: '0.1 s' },
-  ].forEach(part => {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'lap-time-part';
-    const select = document.createElement('select');
-    select.setAttribute('aria-label', part.label);
-    part.values.forEach((value, index) => {
-      const option = document.createElement('option');
-      option.value = value;
-      option.textContent = part.key === 'seconds' ? String(index).padStart(2, '0') : value;
-      select.appendChild(option);
-    });
-    select.value = part.selected;
-    select.addEventListener('change', debounce(calculate, 280));
-    const unit = document.createElement('span');
-    unit.textContent = part.unit;
-    wrapper.append(select, unit);
-    container.appendChild(wrapper);
-    controls[part.key] = select;
-  });
-  return { ...controls, container };
-}
-
-function setLapTimeControls(seconds) {
-  const totalTenths = Math.round(seconds * 10);
-  const controls = state.inputs.lap_time_s;
-  controls.minutes.value = String(Math.floor(totalTenths / 600));
-  controls.seconds.value = String(Math.floor(totalTenths / 10) % 60);
-  controls.tenths.value = ((totalTenths % 10) / 10).toFixed(1);
-}
-
-function initInputs() {
-  INPUT_DEFINITIONS.forEach(({ label, key, type, options, advanced, veOnly, fuelOnly }) => {
-    const labelEl = document.createElement('label');
-    labelEl.textContent = label;
-    if (type === 'lap-time') {
-      const controls = createLapTimeControls(DEFAULTS[key]);
-      labelEl.appendChild(controls.container);
-      (advanced ? elements.advancedInputGrid : elements.inputGrid).appendChild(labelEl);
-      state.inputs[key] = controls;
-      return;
-    }
-    const input = type === 'select' ? document.createElement('select') : document.createElement('input');
-    input.type = type === 'checkbox' || type === 'toggle' ? 'checkbox' : type === 'number' ? 'number' : 'text';
-    input.dataset.key = key;
-    if (type === 'toggle') labelEl.classList.add('usage-mode-field');
-    let modeLabel = null;
-    if (key === 'usage_per_lap' || key === 'liters_per_ve_percent' || key === 'fuel_tank_size') {
-      input.min = '0.01';
-      input.step = '0.01';
-      if (key === 'usage_per_lap' && DEFAULTS.usage_mode === 've') input.max = '100';
-    }
-    if (type === 'toggle') {
-      input.checked = DEFAULTS[key] === 'fuel';
-      modeLabel = document.createElement('span');
-      modeLabel.className = 'usage-mode-value';
-      modeLabel.textContent = 'VE';
-    } else if (type === 'select') {
-      options.forEach(option => {
-        const optionEl = document.createElement('option');
-        optionEl.value = option.value;
-        optionEl.textContent = option.label;
-        input.appendChild(optionEl);
-      });
-      input.value = DEFAULTS[key];
-    } else if (type === 'checkbox') {
-      input.checked = DEFAULTS[key];
-    } else {
-      const value = DEFAULTS[key];
-      if (key === 'race_hours') {
-        input.value = hoursToTimeString(value);
-      } else if (key === 'usage_per_lap') {
-        input.value = formatVePercent(value);
-      } else {
-        input.value = value;
-      }
-      input.inputMode = 'decimal';
-    }
-    if (type === 'toggle') {
-      input.addEventListener('change', handleUsageModeChange);
-    } else {
-      input.addEventListener('input', debounce(calculate, 280));
-    }
-    labelEl.appendChild(input);
-    if (modeLabel) labelEl.appendChild(modeLabel);
-    if (veOnly) labelEl.dataset.veOnly = 'true';
-    if (fuelOnly) labelEl.dataset.fuelOnly = 'true';
-    (advanced ? elements.advancedInputGrid : elements.inputGrid).appendChild(labelEl);
-    state.inputs[key] = input;
-  });
-  updateUsageModeFields();
-}
-
-function updateUsageModeFields() {
-  const fuelOnly = state.usageMode === 'fuel';
-  document.querySelectorAll('.usage-mode-value').forEach(label => {
-    label.textContent = fuelOnly ? 'Fuel Only' : 'VE';
-  });
-  const usageLabel = state.inputs.usage_per_lap.parentElement.firstChild;
-  usageLabel.textContent = fuelOnly ? 'Full-push fuel/lap (L)' : 'Full-push VE/lap (%)';
-  state.inputs.liters_per_ve_percent.parentElement.hidden = fuelOnly;
-  document.querySelectorAll('[data-usage-label]').forEach(label => {
-    label.textContent = fuelOnly ? 'Fuel/lap (L)' : 'VE/lap';
-  });
-  document.querySelectorAll('[data-fuel-only]').forEach(field => {
-    field.hidden = !fuelOnly;
-  });
-  document.querySelectorAll('[data-fuel-column]').forEach(column => {
-    column.hidden = fuelOnly;
-  });
-  document.getElementById('usageModeHint').hidden = !fuelOnly;
-  document.querySelectorAll('#statVe').forEach(value => {
-    value.previousElementSibling.textContent = fuelOnly ? 'Full Push Fuel/lap' : 'Full Push VE';
-  });
-  document.getElementById('usageTabButton').textContent = fuelOnly ? 'Fuel Usage' : 'VE & Fuel';
-}
-
-function handleUsageModeChange() {
-  const nextMode = state.inputs.usage_mode.checked ? 'fuel' : 've';
-  const usageInput = state.inputs.usage_per_lap;
-  const currentValue = Number(usageInput.value);
-  const litersPerVePercent = Number(state.inputs.liters_per_ve_percent.value);
-  const ratioInput = state.inputs.liters_per_ve_percent;
-  ratioInput.setCustomValidity('');
-  if (!(litersPerVePercent > 0) || !ratioInput.checkValidity()) {
-    ratioInput.setCustomValidity('Enter a fuel ratio greater than zero before changing usage mode.');
-    ratioInput.reportValidity();
-    state.inputs.usage_mode.checked = state.usageMode === 'fuel';
-    return;
-  }
-  ratioInput.setCustomValidity('');
-  if (Number.isFinite(currentValue) && currentValue > 0) {
-    usageInput.value = (state.usageMode === 've'
-      ? currentValue * litersPerVePercent
-      : currentValue / litersPerVePercent).toFixed(2);
-  }
-  state.usageMode = nextMode;
-  updateUsageModeFields();
-  calculate();
-}
-
-function getInputValue(key) {
-  const input = state.inputs[key];
-  if (!input) return null;
-  if (key === 'lap_time_s') {
-    return Number(input.minutes.value) * 60 + Number(input.seconds.value) + Number(input.tenths.value);
-  }
-  if (input.type === 'checkbox') return key === 'usage_mode' ? (input.checked ? 'fuel' : 've') : input.checked;
-  const value = input.value.trim();
-  if (value === '') return null;
-  if (input.tagName === 'SELECT') return value;
-  if (key === 'race_hours') {
-    const hours = timeStringToHours(value);
-    return isNaN(hours) ? null : hours;
-  }
-  const numValue = Number(value);
-  return numValue;
-}
-
-function getInputs() {
-  const values = {};
-  INPUT_DEFINITIONS.forEach(({ key, type }) => {
-    let value = getInputValue(key);
-    if (value === null || (typeof value === 'number' && Number.isNaN(value))) {
-      if (type === 'checkbox') {
-        value = DEFAULTS[key];
-      } else {
-        value = DEFAULTS[key];
-      }
-    }
-    if (type === 'select') {
-      values[key] = value;
-      return;
-    }
-    if (key === 'n_simulations' || key === 'random_seed' || key === 'N_tires' || key === 'MAX_STINTS_PER_SET') {
-      value = Math.floor(value);
-    }
-    values[key] = value;
-  });
-  values.fuel_l_per_lap = values.usage_mode === 've'
-    ? values.usage_per_lap * values.liters_per_ve_percent
-    : values.usage_per_lap;
-  values.tank_capacity_l = values.usage_mode === 'fuel'
-    ? values.fuel_tank_size
-    : values.liters_per_ve_percent * 100;
-  values.stint_fuel_limit_l = values.tank_capacity_l;
-  values.max_lap_save = Math.min(4, Math.max(1, Math.floor(Number(elements.lapSaveLimit?.value) || DEFAULTS.max_lap_save)));
-  values.usage_fraction = values.usage_mode === 've'
-    ? values.usage_per_lap / 100
-    : values.fuel_l_per_lap / values.tank_capacity_l;
-  values.pace_value_full_push = values.usage_mode === 've'
-    ? values.usage_per_lap / 100
-    : values.usage_fraction;
-  values.race_time_s = values.race_hours * 3600;
-  values.laps_approx = values.race_time_s / values.lap_time_s;
-  return values;
-}
-
-function validateUsageInputs() {
-  const usageInput = state.inputs.usage_per_lap;
-  const ratioInput = state.inputs.liters_per_ve_percent;
-  const tankSizeInput = state.inputs.fuel_tank_size;
-  usageInput.setCustomValidity('');
-  ratioInput.setCustomValidity('');
-  tankSizeInput.setCustomValidity('');
-  const usageIsValid = Number(usageInput.value) > 0 && usageInput.checkValidity();
-  const ratioIsValid = Number(ratioInput.value) > 0 && ratioInput.checkValidity();
-  const tankSizeIsValid = Number(tankSizeInput.value) > 0 && tankSizeInput.checkValidity();
-  const valid = usageIsValid
-    && (state.usageMode === 'fuel' ? tankSizeIsValid : ratioIsValid);
-  if (!valid) {
-    const invalidInput = !usageIsValid
-      ? usageInput
-      : state.usageMode === 'fuel'
-        ? tankSizeInput
-        : ratioInput;
-    invalidInput.setCustomValidity(
-      invalidInput === usageInput
-        ? 'Enter a positive usage value within the input limits.'
-        : invalidInput === tankSizeInput
-          ? 'Enter a fuel tank size greater than zero.'
-          : 'Enter a fuel ratio greater than zero.'
-    );
-    invalidInput.reportValidity();
-  }
-  return valid;
-}
-
-function calculate() {
-  if (!validateUsageInputs()) return;
-  const inputs = getInputs();
-  inputs.ve_lap_times = Array.from({ length: 5 }, (_, lapsSaved) => {
-    if (!state.veLapTimeOverrides.has(lapsSaved)) return null;
-    return lapTimeStringToSeconds(state.veLapTimeOverrides.get(lapsSaved));
-  });
-  state.data = inputs;
-  calculateDerived(inputs);
-  renderSummary(inputs);
-  renderVeTable(inputs);
-  clearSolver();
-  renderComparison();
-}
-
-// Calculate fallback lap time from the configured base lap time
-// Uses 0.5% degradation per extra lap saved
-function calculateFallbackLapTime(baseLapTime, lapsSaved) {
-  return baseLapTime * (1 + 0.005 * lapsSaved);
-}
-
-function isPaceValueSupported(paceValue, fullPushPaceValue) {
-  if (state.data && state.data.usage_mode === 'fuel') return true;
-  return true;
-}
-
-function lapTimeForUsage(paceValue, d, lapsSaved) {
-  const editedLapTime = d.ve_lap_times?.[lapsSaved];
-  if (Number.isFinite(editedLapTime) && editedLapTime > 0) return editedLapTime;
-  return calculateFallbackLapTime(d.lap_time_s, lapsSaved);
-}
-
-function calculateDerived(d) {
-  const lapsFp = Math.floor(1 / d.usage_fraction);
-  const lapsFp1 = lapsFp + 1;
-  const lapsFp2 = lapsFp1 + 1;
-  const lapsFp3 = lapsFp2 + 1;
-  const lapsFp4 = lapsFp3 + 1;
-  // const lapsWet = d.WET_RACE ? Math.floor(1 / d.wet_ve) : lapsFp1;
-  d.laps_fp = lapsFp;
-  d.laps_fp1 = lapsFp1;
-  d.laps_fp2 = lapsFp2;
-  d.laps_fp3 = lapsFp3;
-  d.laps_fp4 = lapsFp4;
-  // d.laps_wet = lapsWet;
-  d.usage_rate_fp1 = 1 / lapsFp1;
-  d.usage_rate_fp2 = 1 / lapsFp2;
-  d.usage_rate_fp3 = 1 / lapsFp3;
-  d.usage_rate_fp4 = 1 / lapsFp4;
-  d.pace_value_fp1 = d.usage_rate_fp1;
-  d.pace_value_fp2 = d.usage_rate_fp2;
-  d.pace_value_fp3 = d.usage_rate_fp3;
-  d.pace_value_fp4 = d.usage_rate_fp4;
-  d.fuel_fp = d.fuel_l_per_lap;
-  d.fuel_fp1 = d.usage_rate_fp1 * d.tank_capacity_l;
-  d.fuel_fp2 = d.usage_rate_fp2 * d.tank_capacity_l;
-  d.fuel_fp3 = d.usage_rate_fp3 * d.tank_capacity_l;
-  d.fuel_fp4 = d.usage_rate_fp4 * d.tank_capacity_l;
-}
-
-function renderSummary(d) {
-  elements.statRaceTime.textContent = hoursToTimeString(d.race_hours);
-  elements.statLaps.textContent = `${d.laps_approx.toFixed(1)}`;
-  elements.statVe.textContent = d.usage_mode === 've'
-    ? `${(d.usage_per_lap).toFixed(2)}%`
-    : `${d.fuel_l_per_lap.toFixed(2)} L`;
-  // elements.statWetVe.textContent = `${(d.wet_ve * 100).toFixed(2)}%`;
-}
-
-function renderVeTable(d) {
-  elements.veTableBody.innerHTML = '';
-  const rows = [
-    { label: 'Full Push', paceValue: d.pace_value_full_push, fuel: d.fuel_fp, laps: d.laps_fp, usage: d.usage_fraction, lapsSaved: 0 },
-    { label: '+1 lap save', paceValue: d.pace_value_fp1, fuel: d.fuel_fp1, laps: d.laps_fp1, usage: d.usage_rate_fp1, lapsSaved: 1 },
-    { label: '+2 laps save', paceValue: d.pace_value_fp2, fuel: d.fuel_fp2, laps: d.laps_fp2, usage: d.usage_rate_fp2, lapsSaved: 2 },
-    { label: '+3 laps save', paceValue: d.pace_value_fp3, fuel: d.fuel_fp3, laps: d.laps_fp3, usage: d.usage_rate_fp3, lapsSaved: 3 },
-    { label: '+4 laps save', paceValue: d.pace_value_fp4, fuel: d.fuel_fp4, laps: d.laps_fp4, usage: d.usage_rate_fp4, lapsSaved: 4 },
-    // { label: 'Wet', ve: d.wet_ve*100, laps: d.laps_wet, ve_val: d.wet_ve, fuel: null },
-  ];
-  rows.filter(row => row.lapsSaved <= d.max_lap_save)
-    .filter(row => isPaceValueSupported(row.paceValue, d.pace_value_full_push)).forEach(row => {
-    const lt = lapTimeForUsage(row.paceValue, d, row.lapsSaved);
-    const tr = document.createElement('tr');
-    const usage = d.usage_mode === 've' ? `${(row.paceValue * 100).toFixed(2)}%` : `${row.fuel.toFixed(2)} L`;
-    tr.innerHTML = `<td>${row.label}</td><td>${usage}</td><td>${row.laps}</td><td></td><td>${row.fuel.toFixed(2)}</td>`;
-    tr.cells[4].hidden = d.usage_mode === 'fuel';
-    const lapTimeInput = document.createElement('input');
-    lapTimeInput.type = 'text';
-    lapTimeInput.className = 've-lap-time-input';
-    lapTimeInput.inputMode = 'decimal';
-    lapTimeInput.setAttribute('aria-label', `Lap time for ${row.label}`);
-    lapTimeInput.value = state.veLapTimeOverrides.get(row.lapsSaved) ?? decimalToLapTimeString(lt);
-    lapTimeInput.addEventListener('input', () => {
-      const lapTime = lapTimeStringToSeconds(lapTimeInput.value);
-      state.veLapTimeOverrides.set(row.lapsSaved, lapTimeInput.value);
-      if (state.data) state.data.ve_lap_times[row.lapsSaved] = lapTime;
-    });
-    tr.cells[3].appendChild(lapTimeInput);
-    elements.veTableBody.appendChild(tr);
-  });
-}
-
-function clearSolver() {
-  elements.solverLog.textContent = 'Solver output will appear here once you run the GA.';
-  elements.solverTableBody.innerHTML = '';
-  elements.comparisonTableBody.innerHTML = '';
-  setProgress(0, 'Idle');
-  state.planA = null;
-  state.planB = null;
-  state.planC = null;
-  drawGanttChart();
-}
-
-function setProgress(percent, label) {
-  elements.progressFill.style.width = `${percent}%`;
-  elements.progressLabel.textContent = label;
-}
-
-function appendSolverLog(text) {
-  const line = document.createElement('div');
-  line.textContent = text;
-  elements.solverLog.appendChild(line);
-  elements.solverLog.scrollTop = elements.solverLog.scrollHeight;
-}
-
-function switchTab(panelId) {
-  document.querySelectorAll('.tab-button').forEach(button => {
-    button.classList.toggle('active', button.dataset.panel === panelId);
-  });
-  document.querySelectorAll('.tab-panel').forEach(panel => {
-    panel.classList.toggle('active', panel.id === panelId);
-  });
-  // Bug fix 2: flush deferred Gantt draw when comparison tab becomes visible
-  if (panelId === 'comparisonPanel' && state.ganttDirty) {
-    drawGanttChart();
-  }
-}
-
-function validScenarioFor(stintLaps, d) {
-  const maxFp = d.laps_fp;
-  if (stintLaps <= maxFp) {
-    if (!isPaceValueSupported(d.pace_value_full_push, d.pace_value_full_push)) return null;
-    const lt = lapTimeForUsage(d.pace_value_full_push, d, 0);
-    return { label: 'Full Push', paceValue: d.pace_value_full_push, fuel_l_per_lap: d.fuel_l_per_lap, lt, maxLaps: maxFp };
-  }
-  const table = [
-    { label: '+1 lap save', paceValue: d.pace_value_fp1, fuel_l_per_lap: d.fuel_fp1, maxLaps: d.laps_fp1 },
-    { label: '+2 laps save', paceValue: d.pace_value_fp2, fuel_l_per_lap: d.fuel_fp2, maxLaps: d.laps_fp2 },
-    { label: '+3 laps save', paceValue: d.pace_value_fp3, fuel_l_per_lap: d.fuel_fp3, maxLaps: d.laps_fp3 },
-    { label: '+4 laps save', paceValue: d.pace_value_fp4, fuel_l_per_lap: d.fuel_fp4, maxLaps: d.laps_fp4 },
-  ];
-  const scenario = table
-    .filter(item => item.maxLaps <= d.laps_fp + d.max_lap_save)
-    .find(item => stintLaps <= item.maxLaps && isPaceValueSupported(item.paceValue, d.pace_value_full_push));
-  if (!scenario) return null;
-  scenario.lt = lapTimeForUsage(scenario.paceValue, d, scenario.maxLaps - maxFp);
-  return scenario;
-}
-
-function refuelTime(fuelAddedL, isTyreChange, d) {
-  if (isTyreChange) {
-    return fuelAddedL * 0.4 + 22.0 + d.DT_TIME;
-  }
-  return fuelAddedL * 0.4 + d.DT_TIME;
-}
-
-function evaluateStrategy(stopLaps, d) {
-  let totalPit = 0;
-  let elapsedDrive = 0;
-  let prev = 0;
-  let nTireStints = 0;
-  for (const stop of stopLaps) {
-    const stintLaps = stop - prev;
-    nTireStints += 1;
-    const isTyreChange = nTireStints > d.MAX_STINTS_PER_SET;
-    const scenario = validScenarioFor(stintLaps, d);
-    if (!scenario) return null;
-    if (stintLaps < (d.tank_capacity_l / d.fuel_l_per_lap) * 0.7 || stintLaps * scenario.fuel_l_per_lap > d.stint_fuel_limit_l) return null;
-    const fuelL = stintLaps * scenario.fuel_l_per_lap;
-    totalPit += refuelTime(fuelL, isTyreChange, d);
-    elapsedDrive += stintLaps * scenario.lt * (1 + d.chaos_factor);
-    prev = stop;
-  }
-  if (!isPaceValueSupported(d.pace_value_full_push, d.pace_value_full_push)) return null;
-  const finalLapTime = lapTimeForUsage(d.pace_value_full_push, d, 0);
-  const targetTime = d.race_time_s + finalLapTime * (1 + d.chaos_factor);
-  const remaining = targetTime - elapsedDrive - totalPit;
-  if (remaining <= 0) return null;
-  const finalLaps = remaining / (finalLapTime * (1 + d.chaos_factor));
-  // Final stint only needs the upper bound (can't exceed one tank); no minimum
-  // because there's no pit stop after it, so any positive length is valid.
-  if (finalLaps <= 0 || finalLaps * d.fuel_l_per_lap > d.stint_fuel_limit_l) return null;
-  const totalLaps = (stopLaps.length ? stopLaps[stopLaps.length - 1] : 0) + finalLaps;
-  const finalFuelL = Math.ceil(finalLaps * d.fuel_l_per_lap);
-  return {
-    stop_laps: stopLaps,
-    n_stops: stopLaps.length,
-    total_pit_time: totalPit,
-    final_laps: finalLaps,
-    total_laps: totalLaps,
-    final_fuel_l: finalFuelL,
-  };
-}
-
-function computePlanA(d) {
-  const lapsFp = d.laps_fp;
-  if (!isPaceValueSupported(d.pace_value_full_push, d.pace_value_full_push)) return null;
-  const lt = lapTimeForUsage(d.pace_value_full_push, d, 0);
-  const chaos = d.chaos_factor;
-  const targetTime = d.race_time_s + lt * (1 + chaos);
-  const fuelPerStint = lapsFp * d.fuel_l_per_lap;
-  const stopLaps = [];
-  let totalDrive = 0;
-  let totalPit = 0;
-  let currentLap = 0;
-  let nTireStints = 0;
-  while (true) {
-    nTireStints += 1;
-    const isTyreChange = nTireStints > d.MAX_STINTS_PER_SET;
-    const stintDrive = lapsFp * lt * (1 + chaos);
-    const pit = refuelTime(fuelPerStint, isTyreChange, d);
-    if (totalDrive + stintDrive + totalPit + pit >= targetTime) break;
-    totalDrive += stintDrive;
-    totalPit += pit;
-    currentLap += lapsFp;
-    stopLaps.push(currentLap);
-  }
-  const remaining = targetTime - totalDrive - totalPit;
-  if (remaining <= 0) return null;
-  const finalLaps = remaining / (lt * (1 + chaos));
-  const totalLaps = currentLap + finalLaps;
-  const finalFuelL = Math.ceil(finalLaps * d.fuel_l_per_lap);
-  return {
-    stop_laps: stopLaps,
-    n_stops: stopLaps.length,
-    total_pit_time: totalPit,
-    final_laps: finalLaps,
-    total_laps: totalLaps,
-    final_fuel_l: finalFuelL,
-  };
-}
-
-function createWorker() {
-  if (typeof Worker === 'undefined') {
-    throw new Error('Web Workers are not supported in this browser.');
-  }
-  const source = document.getElementById('ga-worker').textContent;
-  if (!source) {
-    throw new Error('Worker source not found.');
-  }
-  const blob = new Blob([source], { type: 'text/javascript' });
-  const url = URL.createObjectURL(blob);
-  const worker = new Worker(url);
-  worker._blobUrl = url;
-  return worker;
-}
-
-function setSolverButtons(enabled) {
-  elements.solverButton.disabled = !enabled;
-}
-
-function runSolver() {
-  if (!validateUsageInputs()) return;
-  const editedLapTimes = Array.from({ length: 5 }, (_, lapsSaved) => {
-    if (!state.veLapTimeOverrides.has(lapsSaved)) return null;
-    return lapTimeStringToSeconds(state.veLapTimeOverrides.get(lapsSaved));
-  });
-  if (editedLapTimes.some(lapTime => lapTime !== null && (!Number.isFinite(lapTime) || lapTime <= 0))) {
-    elements.solverLog.textContent = '';
-    appendSolverLog('Enter a valid positive lap time for each edited VE & Fuel row before running the solver.');
-    return;
-  }
-  if (state.worker) {
-    state.worker.terminate();
-    URL.revokeObjectURL(state.worker._blobUrl);
-  }
-  setSolverButtons(false);
-  elements.solverTableBody.innerHTML = '';
-  elements.solverLog.textContent = '';
-  setProgress(0, 'Starting solver…');
-  const data = { ...(state.data || getInputs()), ve_lap_times: editedLapTimes };
-  let worker;
-  try {
-    worker = createWorker();
-  } catch (error) {
-    appendSolverLog(`Worker failed to start: ${error.message}`);
-    appendSolverLog('Worker support may be blocked in this browser or environment.');
-    setProgress(0, 'Worker unavailable');
-    setSolverButtons(true);
-    return;
-  }
-  state.worker = worker;
-  appendSolverLog('Solver worker created. Running in background thread.');
-  worker.addEventListener('message', event => {
-    const payload = event.data;
-    if (!payload) return;
-    if (payload.type === 'log') {
-      appendSolverLog(payload.msg);
-    }
-    if (payload.type === 'progress') {
-      setProgress(Math.round((payload.gen / payload.total) * 100), `Plan ${payload.planLabel}: ${payload.gen}/${payload.total}, best ${payload.best}`);
-    }
-    if (payload.type === 'result') {
-      appendSolverLog('Solver finished. Rendering results.');
-      state.planA = payload.planA;
-      state.planB = payload.planB;
-      state.planC = payload.planC;
-      renderSolverResult(payload.planA, 'Plan A — Full Push Benchmark');
-      if (payload.planB) renderSolverResult(payload.planB, 'Plan B — Best GA');
-      if (payload.planC) renderSolverResult(payload.planC, 'Plan C — One Fewer Stop GA');
-      renderComparison();
-      switchTab('comparisonPanel');
-      setProgress(100, 'Solver complete');
-      setSolverButtons(true);
-      worker.terminate();
-      URL.revokeObjectURL(worker._blobUrl);
-      state.worker = null;
-    }
-    if (payload.type === 'error') {
-      appendSolverLog(`Error: ${payload.msg}`);
-      setProgress(0, 'Solver error');
-      setSolverButtons(true);
-      worker.terminate();
-      URL.revokeObjectURL(worker._blobUrl);
-      state.worker = null;
-    }
-  });
-  worker.onerror = event => {
-    appendSolverLog(`Worker error: ${event.message} (${event.filename}:${event.lineno})`);
-    setProgress(0, 'Worker error');
-    setSolverButtons(true);
-    worker.terminate();
-    URL.revokeObjectURL(worker._blobUrl);
-    state.worker = null;
-  };
-  worker.onmessageerror = event => {
-    appendSolverLog('Worker message error.');
-    setProgress(0, 'Worker message error');
-    setSolverButtons(true);
-    worker.terminate();
-    URL.revokeObjectURL(worker._blobUrl);
-    state.worker = null;
-  };
-  
-  const payload = { type: 'run', payload: data };
-  
-  worker.postMessage(payload);
-}
-
-function renderSolverResult(result, label) {
-  if (!result) return;
-  const tr = document.createElement('tr');
-  tr.innerHTML = `<td>${label}</td><td>${result.n_stops}</td><td>${result.total_laps.toFixed(2)}</td><td>${result.total_pit_time.toFixed(0)}s</td><td>${result.final_fuel_l}%</td>`;
-  elements.solverTableBody.appendChild(tr);
-  const detailTr = document.createElement('tr');
-  detailTr.className = 'solver-table-details';
-  const detailTd = document.createElement('td');
-  detailTd.colSpan = 5;
-  detailTd.textContent = `Stops: [${result.stop_laps.join(', ')}], final stint ~${result.final_laps.toFixed(1)} laps.`;
-  detailTr.appendChild(detailTd);
-  elements.solverTableBody.appendChild(detailTr);
-}
-
-function renderComparison() {
-  elements.comparisonTableBody.innerHTML = '';
-  const plans = [
-    { label: 'Plan A', result: state.planA },
-    { label: 'Plan B', result: state.planB },
-    { label: 'Plan C', result: state.planC },
-  ];
-  const metrics = [
-    { label: 'Stops', get: r => (r ? r.n_stops : 'N/A') },
-    { label: 'Total Laps', get: r => (r ? r.total_laps.toFixed(2) : 'N/A') },
-    { label: 'Total Pit Time (s)', get: r => (r ? `${r.total_pit_time.toFixed(0)}` : 'N/A') },
-    { label: 'Final Stint Fuel (L)', get: r => (r ? `${r.final_fuel_l}` : 'N/A') },
-  ];
-  metrics.forEach(metric => {
-    const tr = document.createElement('tr');
-    const values = plans.map(plan => metric.get(plan.result));
-    tr.innerHTML = `<td>${metric.label}</td><td>${values[0]}</td><td>${values[1]}</td><td>${values[2]}</td>`;
-    elements.comparisonTableBody.appendChild(tr);
-  });
-  renderComputedStrategies();
-  drawGanttChart();
-}
-
-function renderComputedStrategies() {
-  const plans = { planA: state.planA, planB: state.planB, planC: state.planC };
-  let available = 0;
-  elements.computedPlanButtons.forEach(button => {
-    const result = plans[button.dataset.computedPlan];
-    button.disabled = !result;
-    if (result) available += 1;
-  });
-  elements.computedStrategyStatus.textContent = available
-    ? `${available} computed strateg${available === 1 ? 'y is' : 'ies are'} ready to open.`
-    : 'Run the solver to generate strategies.';
-}
-
-function prewarmStrategyModalScroll(modal) {
+export function prewarmStrategyModalScroll(modal) {
   void modal.offsetHeight;
   requestAnimationFrame(() => {
     const previousTop = modal.scrollTop;
@@ -775,7 +14,7 @@ function prewarmStrategyModalScroll(modal) {
   });
 }
 
-function showComputedStrategyModal(planKey) {
+export function showComputedStrategyModal(planKey) {
   const plans = {
     planA: { label: 'Plan A — Full Push Benchmark', result: state.planA },
     planB: { label: 'Plan B — Best GA', result: state.planB },
@@ -847,11 +86,11 @@ function showComputedStrategyModal(planKey) {
   overlay.querySelector('.modal-close').focus();
 }
 
-function defaultCreatorStop() {
+export function defaultCreatorStop() {
   return { fuelMode: 'usage', fueling: 'auto', manualTarget: 100, tires: '0', overrideTireTimes: false, pitLoss: 0, warmupLoss: 0 };
 }
 
-function createCreatorModel(d) {
+export function createCreatorModel(d) {
   return {
     globalVeTarget: d.usage_per_lap,
     fuelAddedPerSecond: DEFAULTS.fuel_added_per_second,
@@ -860,7 +99,7 @@ function createCreatorModel(d) {
   };
 }
 
-function creatorModelFromComputedPlan(result, d) {
+export function creatorModelFromComputedPlan(result, d) {
   const model = createCreatorModel(d);
   model.stints = [];
   let previousStopLap = 0;
@@ -892,7 +131,7 @@ function creatorModelFromComputedPlan(result, d) {
   return model;
 }
 
-function renderCreatorModalBody(modal, model) {
+export function renderCreatorModalBody(modal, model) {
   const d = state.data || getInputs();
   const builder = modal.querySelector('.creator-builder-body');
   modal.__creatorVirtual = modal.__creatorVirtual || { start: 0, rowHeight: 330 };
@@ -962,7 +201,7 @@ function renderCreatorModalBody(modal, model) {
   }
 }
 
-function readCreatorModel(modal) {
+export function readCreatorModel(modal) {
   const number = (selector, fallback = 0) => {
     const value = Number(modal.querySelector(selector)?.value);
     return Number.isFinite(value) ? value : fallback;
@@ -1014,7 +253,7 @@ function readCreatorModel(modal) {
   return model;
 }
 
-function syncCreatorControls(modal) {
+export function syncCreatorControls(modal) {
   const model = readCreatorModel(modal);
   const d = state.data || getInputs();
   modal.querySelectorAll('[data-stint-index]').forEach(section => {
@@ -1083,7 +322,7 @@ function syncCreatorControls(modal) {
   });
 }
 
-function creatorLapsForLapTime(lapTimeSeconds, d) {
+export function creatorLapsForLapTime(lapTimeSeconds, d) {
   if (!Number.isFinite(lapTimeSeconds) || lapTimeSeconds <= 0) return null;
   const lapsOptions = [d.laps_fp, d.laps_fp1, d.laps_fp2, d.laps_fp3, d.laps_fp4];
   const lapTimes = lapsOptions.map((laps, lapsSaved) => {
@@ -1099,7 +338,7 @@ function creatorLapsForLapTime(lapTimeSeconds, d) {
   return lapsOptions[nearestIndex];
 }
 
-function estimateCreatorLapTime(vePercent, d) {
+export function estimateCreatorLapTime(vePercent, d) {
   const usageRate = d.usage_mode === 've'
     ? vePercent / 100
     : vePercent / d.tank_capacity_l;
@@ -1113,7 +352,7 @@ function estimateCreatorLapTime(vePercent, d) {
   return calculateFallbackLapTime(d.lap_time_s, lapsSaved);
 }
 
-function creatorStintFuelPercent(stint, model, d) {
+export function creatorStintFuelPercent(stint, model, d) {
   const usageTarget = stint.veOverride ?? model.globalVeTarget;
   const fuelPerLap = d.usage_mode === 've'
     ? usageTarget * d.liters_per_ve_percent
@@ -1124,7 +363,7 @@ function creatorStintFuelPercent(stint, model, d) {
   return Number(stint.laps) * fuelPerLap / tankCapacityL * 100;
 }
 
-function creatorRequiredFuelRatio(stint, model, d) {
+export function creatorRequiredFuelRatio(stint, model, d) {
   const usageTarget = stint.veOverride ?? model.globalVeTarget;
   const fuelPerLap = d.usage_mode === 've'
     ? usageTarget * d.liters_per_ve_percent
@@ -1132,7 +371,7 @@ function creatorRequiredFuelRatio(stint, model, d) {
   return Number(stint.laps) * fuelPerLap / 100;
 }
 
-function evaluateCreatorStrategy(model, d) {
+export function evaluateCreatorStrategy(model, d) {
   const errors = [];
   if (!model.stints.length) errors.push('Add at least one stint.');
   if (!(model.globalVeTarget > 0)) errors.push('Global usage target must be greater than zero.');
@@ -1254,7 +493,7 @@ function evaluateCreatorStrategy(model, d) {
   };
 }
 
-function creatorStrategyCoversEvent(result, d) {
+export function creatorStrategyCoversEvent(result, d) {
   const finalStint = result.stints[result.stints.length - 1];
   if (!finalStint || !Number.isFinite(result.elapsedS)) return true;
   const finalLapTime = Number.isFinite(finalStint.lapTime) ? finalStint.lapTime : d.lap_time_s;
@@ -1262,7 +501,7 @@ function creatorStrategyCoversEvent(result, d) {
   return result.elapsedS >= eventFinishTime;
 }
 
-function updateCreatorSummary(modal) {
+export function updateCreatorSummary(modal) {
   const model = readCreatorModel(modal);
   const d = state.data || getInputs();
   const result = evaluateCreatorStrategy(model, d);
@@ -1287,7 +526,7 @@ function updateCreatorSummary(modal) {
   return { model, result };
 }
 
-function exportCreatorStrategy(modal) {
+export function exportCreatorStrategy(modal) {
   const { model, result } = updateCreatorSummary(modal);
   if (result.errors.length) return;
   const d = state.data || getInputs();
@@ -1365,7 +604,7 @@ function exportCreatorStrategy(modal) {
   if (exportStatus) exportStatus.textContent = 'Markdown file generated.';
 }
 
-function parseCreatorMarkdown(markdown, d, currentModel) {
+export function parseCreatorMarkdown(markdown, d, currentModel) {
   if (typeof markdown !== 'string' || !markdown.trim()) throw new Error('The selected file is empty.');
   const model = {
     globalVeTarget: currentModel.globalVeTarget,
@@ -1454,7 +693,7 @@ function parseCreatorMarkdown(markdown, d, currentModel) {
   return model;
 }
 
-function openStrategyCreator(initialModel = null, loadStatus = '') {
+export function openStrategyCreator(initialModel = null, loadStatus = '') {
   if (!validateUsageInputs()) return;
   document.getElementById('strategyCreatorModal')?.remove();
   const d = state.data || getInputs();
@@ -1625,7 +864,7 @@ function openStrategyCreator(initialModel = null, loadStatus = '') {
   overlay.querySelector('.modal-close').focus({ preventScroll: true });
 }
 
-function showCreatorStrategyView(creatorModal) {
+export function showCreatorStrategyView(creatorModal) {
   const { result } = updateCreatorSummary(creatorModal);
   if (result.errors.length) return;
   document.getElementById('creatorStrategyViewModal')?.remove();
@@ -1677,387 +916,3 @@ function showCreatorStrategyView(creatorModal) {
   overlay.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
   overlay.querySelector('.modal-close').focus({ preventScroll: true });
 }
-
-function computeStintSegments(result, d) {
-  const segments = [];
-  let clock = 0;
-  let prev = 0;
-  let nTireStints = 0;
-  for (let i = 0; i < result.stop_laps.length; i += 1) {
-    const stopLap = result.stop_laps[i];
-    const stintLaps = stopLap - prev;
-    nTireStints += 1;
-    const isTyreChange = nTireStints > d.MAX_STINTS_PER_SET;
-    const scenario = validScenarioFor(stintLaps, d);
-    if (!scenario) break;
-    const driveS = stintLaps * scenario.lt * (1 + d.chaos_factor);
-    const fuelAdded = stintLaps * scenario.fuel_l_per_lap;
-    const pitS = refuelTime(fuelAdded, isTyreChange, d);
-    segments.push({ type: 'stint', start_s: clock, end_s: clock + driveS, ve_label: scenario.label, stint_num: i + 1 });
-    clock += driveS;
-    segments.push({ 
-      type: 'pit', 
-      start_s: clock, 
-      end_s: clock + pitS, 
-      pit_lap: stopLap,
-      fuel_added_l: fuelAdded,
-      is_tyre_change: isTyreChange,
-      pit_num: i + 1
-    });
-    clock += pitS;
-    prev = stopLap;
-  }
-  const finalLaps = result.final_laps;
-  const scenario = validScenarioFor(finalLaps, d);
-  if (scenario) {
-    const driveS = finalLaps * scenario.lt * (1 + d.chaos_factor);
-    segments.push({ type: 'stint', start_s: clock, end_s: clock + driveS, ve_label: scenario.label, stint_num: result.stop_laps.length + 1 });
-  }
-  return segments;
-}
-
-function drawGanttChart() {
-  const canvas = elements.ganttCanvas;
-  const ctx = canvas.getContext('2d');
-  const d = state.data;
-  // Bug fix 2: if the canvas has zero client dimensions (panel is hidden), defer drawing
-  // until the comparison tab becomes active.
-  if (canvas.clientWidth === 0 || canvas.clientHeight === 0) {
-    state.ganttDirty = true;
-    return;
-  }
-  state.ganttDirty = false;
-  const width = canvas.clientWidth * window.devicePixelRatio;
-  const height = canvas.clientHeight * window.devicePixelRatio;
-  canvas.width = width;
-  canvas.height = height;
-  ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
-  const cw = canvas.clientWidth;
-  const ch = canvas.clientHeight;
-  ctx.clearRect(0, 0, cw, ch);
-  ctx.fillStyle = 'rgba(255,255,255,0.04)';
-  ctx.fillRect(0, 0, cw, ch);
-  if (!d) return;
-  const plans = [
-    { label: 'Plan A', result: state.planA },
-    { label: 'Plan B', result: state.planB },
-    { label: 'Plan C', result: state.planC },
-  ];
-  const marginLeft = 96;
-  const marginRight = 24;
-  const marginTop = 36;
-  const chartHeight = ch - marginTop - 60;
-  const rowHeight = (chartHeight - 20) / plans.length;
-  const raceMinutes = d.race_time_s / 60;
-  // Store segment data for hover detection
-  state.ganttSegments = [];
-  ctx.font = '13px Inter, sans-serif';
-  ctx.fillStyle = 'rgba(255,255,255,0.7)';
-  ctx.fillText('Race timeline (minutes)', marginLeft, 18);
-  const contentWidth = cw - marginLeft - marginRight;
-  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= raceMinutes; x += 30) {
-    const xpos = marginLeft + (x / raceMinutes) * contentWidth;
-    ctx.beginPath();
-    ctx.moveTo(xpos, marginTop);
-    ctx.lineTo(xpos, marginTop + chartHeight);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.fillText(`${x}`, xpos + 2, marginTop + chartHeight + 18);
-  }
-  plans.forEach((plan, index) => {
-    const y = marginTop + index * rowHeight + 10;
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
-    ctx.fillText(plan.label, 12, y + rowHeight / 2 + 3);
-    if (!plan.result) {
-      ctx.fillStyle = 'rgba(204,204,204,0.35)';
-      ctx.fillRect(marginLeft, y, contentWidth, rowHeight * 0.5);
-      ctx.fillStyle = 'rgba(255,255,255,0.65)';
-      ctx.fillText('N/A', marginLeft + contentWidth / 2 - 12, y + rowHeight / 2 + 4);
-      return;
-    }
-    const segments = computeStintSegments(plan.result, d);
-    segments.forEach(seg => {
-      const segX = marginLeft + (seg.start_s / 60 / raceMinutes) * contentWidth;
-      const segW = ((seg.end_s - seg.start_s) / 60 / raceMinutes) * contentWidth;
-      if (seg.type === 'pit') {
-        ctx.fillStyle = '#374151';
-        ctx.fillRect(segX, y + rowHeight * 0.38, segW, rowHeight * 0.24);
-        // Store pit segment bounds for hover detection - match visual pit position with padding
-        state.ganttSegments.push({
-          type: 'pit',
-          x: segX,
-          y: y + rowHeight * 0.35,  // Start slightly above the pit
-          w: segW,
-          h: rowHeight * 0.3,  // Cover the pit with slight padding above and below
-          data: seg
-        });
-      } else {
-        ctx.fillStyle = VE_COLORS[seg.ve_label] || '#888';
-        ctx.fillRect(segX, y, segW, rowHeight * 0.6);
-        if (segW > 48) {
-          ctx.fillStyle = '#ffffff';
-          ctx.font = '600 11px Inter, sans-serif';
-          ctx.fillText(`${seg.stint_num}`, segX + segW / 2 - 6, y + rowHeight * 0.36 + 3);
-        }
-      }
-    });
-  });
-  const legendKeys = Object.keys(VE_COLORS);
-  legendKeys.push('Pit stop');
-  legendKeys.forEach((key, index) => {
-    const x = marginLeft + (index % 3) * 148;
-    const y = ch - 26 - Math.floor(index / 3) * 22;
-    ctx.fillStyle = key === 'Pit stop' ? '#374151' : VE_COLORS[key];
-    ctx.fillRect(x, y - 10, 32, 10);
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
-    ctx.fillText(key, x + 40, y - 1);
-  });
-}
-
-// Show tooltip on Gantt chart pit stop hover
-function showGanttTooltip(canvasX, canvasY, viewportX, viewportY) {
-  if (!state.ganttSegments) return;
-  
-  const hovered = state.ganttSegments.find(seg => 
-    canvasX >= seg.x && canvasX <= seg.x + seg.w &&
-    canvasY >= seg.y && canvasY <= seg.y + seg.h
-  );
-  
-  const tooltip = document.getElementById('ganttTooltip');
-  
-  if (hovered && hovered.data) {
-    const data = hovered.data;
-    const fuelLabel = formatVePercent(data.fuel_added_l || 0);
-    const tyreText = data.is_tyre_change ? 'Yes' : 'No';
-    
-    tooltip.innerHTML = `
-      <div style="font-weight: 600; margin-bottom: 4px;">Pit ${data.pit_num}</div>
-      <div>Lap: ${data.pit_lap}</div>
-      <div>Fuel Added: ${fuelLabel} L</div>
-      <div>Tyres: ${tyreText}</div>
-    `;
-    tooltip.style.display = 'block';
-    tooltip.style.left = (viewportX + 10) + 'px';
-    tooltip.style.top = (viewportY + 10) + 'px';
-  } else {
-    tooltip.style.display = 'none';
-  }
-}
-
-function hideGanttTooltip() {
-  const tooltip = document.getElementById('ganttTooltip');
-  if (tooltip) {
-    tooltip.style.display = 'none';
-  }
-}
-
-function appendMarkdownInline(parent, text) {
-  const tokenPattern = /\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
-  let lastIndex = 0;
-  let match;
-  while ((match = tokenPattern.exec(text))) {
-    parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
-    if (match[1]) {
-      let url;
-      try {
-        url = new URL(match[2], window.location.href);
-      } catch {
-        url = null;
-      }
-      if (url && ['http:', 'https:'].includes(url.protocol)) {
-        const link = document.createElement('a');
-        link.href = url.href;
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.textContent = match[1];
-        parent.appendChild(link);
-      } else {
-        parent.appendChild(document.createTextNode(match[0]));
-      }
-    } else if (match[3]) {
-      const strong = document.createElement('strong');
-      strong.textContent = match[3];
-      parent.appendChild(strong);
-    } else if (match[4]) {
-      const emphasis = document.createElement('em');
-      emphasis.textContent = match[4];
-      parent.appendChild(emphasis);
-    } else {
-      const code = document.createElement('code');
-      code.textContent = match[5];
-      parent.appendChild(code);
-    }
-    lastIndex = tokenPattern.lastIndex;
-  }
-  parent.appendChild(document.createTextNode(text.slice(lastIndex)));
-}
-
-function renderReadme(markdown, container) {
-  const lines = markdown.replace(/\r/g, '').split('\n');
-  let index = 0;
-  while (index < lines.length) {
-    const line = lines[index];
-    if (!line.trim()) {
-      index += 1;
-      continue;
-    }
-
-    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
-    if (headingMatch) {
-      const heading = document.createElement(`h${headingMatch[1].length}`);
-      appendMarkdownInline(heading, headingMatch[2]);
-      container.appendChild(heading);
-      index += 1;
-      continue;
-    }
-
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const list = document.createElement('ol');
-      while (index < lines.length && /^\s*\d+\.\s+/.test(lines[index])) {
-        const itemMatch = lines[index].match(/^\s*\d+\.\s+(.+)$/);
-        const item = document.createElement('li');
-        appendMarkdownInline(item, itemMatch[1]);
-        list.appendChild(item);
-        index += 1;
-
-        while (index < lines.length) {
-          if (/^\s{2,}\S/.test(lines[index])) {
-            const continuation = document.createElement('p');
-            appendMarkdownInline(continuation, lines[index].trim());
-            item.appendChild(continuation);
-            index += 1;
-            continue;
-          }
-          if (lines[index].trim()) break;
-
-          let nextContent = index + 1;
-          while (nextContent < lines.length && !lines[nextContent].trim()) nextContent += 1;
-          if (nextContent < lines.length && /^\s{2,}\S/.test(lines[nextContent])) {
-            index = nextContent;
-            continue;
-          }
-          index = nextContent;
-          break;
-        }
-      }
-      container.appendChild(list);
-      continue;
-    }
-
-    const paragraphLines = [line.trim()];
-    index += 1;
-    while (index < lines.length && lines[index].trim()
-      && !/^#{1,6}\s+/.test(lines[index])
-      && !/^\s*\d+\.\s+/.test(lines[index])) {
-      paragraphLines.push(lines[index].trim());
-      index += 1;
-    }
-    const paragraph = document.createElement('p');
-    appendMarkdownInline(paragraph, paragraphLines.join(' '));
-    container.appendChild(paragraph);
-  }
-}
-
-async function openReadmeModal() {
-  if (document.getElementById('readmeModal')) return;
-  const overlay = document.createElement('div');
-  overlay.id = 'readmeModal';
-  overlay.className = 'strategy-modal-overlay';
-  overlay.innerHTML = `
-    <section class="strategy-modal readme-modal" role="dialog" aria-modal="true" aria-labelledby="readmeModalTitle">
-      <header class="strategy-modal-header">
-        <div><p class="eyebrow">PROJECT GUIDE</p><h2 id="readmeModalTitle">README</h2></div>
-        <button class="btn btn-ghost modal-close" type="button" aria-label="Close README">Close</button>
-      </header>
-      <article class="readme-content" aria-live="polite">Loading README...</article>
-    </section>`;
-  const previousBodyOverflow = document.body.style.overflow;
-  document.body.style.overflow = 'hidden';
-  document.body.appendChild(overlay);
-
-  const close = () => {
-    overlay.remove();
-    document.body.style.overflow = previousBodyOverflow;
-    elements.openReadme.focus();
-  };
-  overlay.querySelector('.modal-close').addEventListener('click', close);
-  overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
-  overlay.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
-  overlay.querySelector('.modal-close').focus();
-
-  const content = overlay.querySelector('.readme-content');
-  try {
-    const response = await fetch('https://raw.githubusercontent.com/nitin95/lmu_enduro_strategist/main/README.md', { cache: 'no-store' });
-    if (!response.ok) throw new Error(`Request failed (${response.status})`);
-    const markdown = await response.text();
-    content.replaceChildren();
-    renderReadme(markdown, content);
-  } catch (error) {
-    content.textContent = `Unable to load README: ${error.message}`;
-  }
-}
-
-function debounce(fn, delay) {
-  let timeout;
-  return (...args) => {
-    clearTimeout(timeout);
-    timeout = window.setTimeout(() => fn(...args), delay);
-  };
-}
-
-function attachEventHandlers() {
-  elements.openReadme.addEventListener('click', event => {
-    event.preventDefault();
-    openReadmeModal();
-  });
-  document.querySelectorAll('.tab-button').forEach(button => {
-    button.addEventListener('click', () => switchTab(button.dataset.panel));
-  });
-  elements.computedPlanButtons.forEach(button => {
-    button.addEventListener('click', () => showComputedStrategyModal(button.dataset.computedPlan));
-  });
-  elements.openStrategyCreator.addEventListener('click', () => openStrategyCreator());
-  elements.lapSaveLimit.addEventListener('change', calculate);
-  elements.solverButton.addEventListener('click', runSolver);
-  elements.resetButton.addEventListener('click', () => {
-    INPUT_DEFINITIONS.forEach(({ key, type }) => {
-      const input = state.inputs[key];
-      if (key === 'lap_time_s') {
-        setLapTimeControls(DEFAULTS[key]);
-      } else if (type === 'checkbox') {
-        input.checked = DEFAULTS[key];
-      } else if (type === 'toggle') {
-        input.checked = DEFAULTS[key] === 'fuel';
-      } else {
-        input.value = key === 'race_hours' ? hoursToTimeString(DEFAULTS[key]) : DEFAULTS[key];
-      }
-    });
-    state.usageMode = DEFAULTS.usage_mode;
-    elements.lapSaveLimit.value = String(DEFAULTS.max_lap_save);
-    updateUsageModeFields();
-    calculate();
-  });
-
-  // Gantt chart hover listener for pit stop tooltips
-  if (elements.ganttCanvas) {
-    elements.ganttCanvas.addEventListener('mousemove', (e) => {
-      const rect = elements.ganttCanvas.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      showGanttTooltip(x, y, e.clientX, e.clientY);
-    });
-    elements.ganttCanvas.addEventListener('mouseleave', hideGanttTooltip);
-  }
-  
-  window.addEventListener('resize', debounce(drawGanttChart, 200));
-}
-
-function init() {
-  initInputs();
-  attachEventHandlers();
-  calculate();
-}
-
-init();

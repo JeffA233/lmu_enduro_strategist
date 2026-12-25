@@ -20,8 +20,8 @@
     <header class="hero-card glass-card">
       <div>
         <h1>LMU Endurance Strategy Calculator</h1>
-        <p class="eyebrow">v0.3</p>
-        <p class="eyebrow">By Nitin Murthy, 2026</p>
+        <p class="eyebrow" id="appVersion"></p>
+        <!-- <p class="eyebrow">By Nitin Murthy, 2026</p> -->
         <p class="eyebrow_warning"> Note: Still in Early Access; Strategies are guidelines, not set in stone.</p>
       </div>
       <nav class="hero-actions" aria-label="Project links">
@@ -650,7 +650,7 @@
 })();
   </script>
 
-  <script src="app.js?v=4"></script>
+  <script type="module" src="js/main.js"></script>
   
   <!-- Gantt chart pit stop tooltip -->
   <div id="ganttTooltip" style="display: none; position: fixed; background: rgba(20, 20, 30, 0.95); border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; padding: 10px 12px; font-size: 0.85rem; color: rgba(255,255,255,0.9); pointer-events: none; z-index: 1000; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,0.4);"></div>
