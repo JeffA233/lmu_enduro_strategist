@@ -2,7 +2,8 @@ import { DEFAULTS } from './constants.js';
 import { state } from './state.js';
 import { formatVePercent, hoursToTimeString, decimalToLapTimeString, lapTimeStringToSeconds } from './utils.js';
 import { getInputs, setLapTimeControls, updateUsageModeFields, validateUsageInputs } from './inputs.js';
-import { calculate, calculateFallbackLapTime, validScenarioFor } from './calculations.js';
+import { calculate } from './calculations.js';
+import { calculateFallbackLapTime, validScenarioFor } from './strategy-core.js';
 import { computeStintSegments } from './gantt.js';
 
 export function prewarmStrategyModalScroll(modal) {

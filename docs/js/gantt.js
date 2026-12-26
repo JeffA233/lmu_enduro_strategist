@@ -1,6 +1,6 @@
 import { VE_COLORS } from './constants.js';
 import { state, elements } from './state.js';
-import { validScenarioFor, refuelTime } from './calculations.js';
+import { validScenarioFor, refuelTime } from './strategy-core.js';
 import { formatVePercent } from './utils.js';
 
 export function computeStintSegments(result, d) {

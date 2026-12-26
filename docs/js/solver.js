@@ -44,15 +44,9 @@ export function createWorker() {
   if (typeof Worker === 'undefined') {
     throw new Error('Web Workers are not supported in this browser.');
   }
-  const source = document.getElementById('ga-worker').textContent;
-  if (!source) {
-    throw new Error('Worker source not found.');
-  }
-  const blob = new Blob([source], { type: 'text/javascript' });
-  const url = URL.createObjectURL(blob);
-  const worker = new Worker(url);
-  worker._blobUrl = url;
-  return worker;
+  // Module worker: ga-worker.js imports the shared strategy math from
+  // strategy-core.js (no Blob/source embedding needed anymore).
+  return new Worker(new URL('./ga-worker.js', import.meta.url), { type: 'module' });
 }
 
 export function setSolverButtons(enabled) {
@@ -72,7 +66,6 @@ export function runSolver() {
   }
   if (state.worker) {
     state.worker.terminate();
-    URL.revokeObjectURL(state.worker._blobUrl);
   }
   setSolverButtons(false);
   elements.solverTableBody.innerHTML = '';
@@ -113,7 +106,6 @@ export function runSolver() {
       setProgress(100, 'Solver complete');
       setSolverButtons(true);
       worker.terminate();
-      URL.revokeObjectURL(worker._blobUrl);
       state.worker = null;
     }
     if (payload.type === 'error') {
@@ -121,7 +113,6 @@ export function runSolver() {
       setProgress(0, 'Solver error');
       setSolverButtons(true);
       worker.terminate();
-      URL.revokeObjectURL(worker._blobUrl);
       state.worker = null;
     }
   });
@@ -130,7 +121,6 @@ export function runSolver() {
     setProgress(0, 'Worker error');
     setSolverButtons(true);
     worker.terminate();
-    URL.revokeObjectURL(worker._blobUrl);
     state.worker = null;
   };
   worker.onmessageerror = event => {
@@ -138,7 +128,6 @@ export function runSolver() {
     setProgress(0, 'Worker message error');
     setSolverButtons(true);
     worker.terminate();
-    URL.revokeObjectURL(worker._blobUrl);
     state.worker = null;
   };
   

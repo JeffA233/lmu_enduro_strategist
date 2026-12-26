@@ -113,6 +113,7 @@ const { DEFAULTS, VE_COLORS } = await imp('constants.js');
 const { state, elements } = await imp('state.js');
 const utils = await imp('utils.js');
 const calc = await imp('calculations.js');
+const core = await imp('strategy-core.js');
 const gantt = await imp('gantt.js');
 
 // ---------------------------------------------------------------------------
@@ -186,22 +187,22 @@ test('debounce defers the call', () => {
   strictEqualish(calls, 0, 'not called synchronously');
 });
 
-// --- calculations.js --------------------------------------------------------
-group('calculations.js');
+// --- strategy-core.js -------------------------------------------------------
+group('strategy-core.js');
 test('refuelTime(fuel, isTyreChange=false, d) uses DT_TIME only', () => {
   const d = makeData();
   // 10 L * 0.4 + 32 = 36
-  assertClose(calc.refuelTime(10, false, d), 36, 'no tyre change');
+  assertClose(core.refuelTime(10, false, d), 36, 'no tyre change');
 });
 test('refuelTime(fuel, isTyreChange=true, d) adds 22s warm-up', () => {
   const d = makeData();
   // 10 L * 0.4 + 22 + 32 = 58
-  assertClose(calc.refuelTime(10, true, d), 58, 'tyre change');
+  assertClose(core.refuelTime(10, true, d), 58, 'tyre change');
 });
 test('refuelTime signature is (fuelAddedL, isTyreChange, d)', () => {
   // Guard against the regression: 3rd arg must be the data object.
   const d = makeData();
-  const a = calc.refuelTime(10, false, d);
+  const a = core.refuelTime(10, false, d);
   assert(Number.isFinite(a), 'finite with 3 args');
 });
 test('validScenarioFor returns a scenario for valid laps', () => {
@@ -214,10 +215,13 @@ test('validScenarioFor returns a scenario for valid laps', () => {
     d[`pace_value_fp${i}`] = 1 / (25 + i);
     d[`fuel_fp${i}`] = (1 / (25 + i)) * 100;
   }
-  const sc = calc.validScenarioFor(25, d);
+  const sc = core.validScenarioFor(25, d);
   assert(sc && typeof sc === 'object', 'scenario returned');
   assert(typeof sc.lt === 'number', 'scenario has lt');
 });
+
+// --- calculations.js --------------------------------------------------------
+group('calculations.js');
 test('calculateDerived populates laps_fp* and pace_value_fp*', () => {
   const d = makeData({ usage_fraction: 0.04 }); // 1/0.04 = 25 laps full push
   calc.calculateDerived(d);
